@@ -238,6 +238,7 @@ function debugSend(r) {
   };
   if (dbgN % 5 === 0) p.diag = {
     ua: navigator.userAgent,
+    caps: Object.keys(caps).join(','), focus: caps.focusMode, settings: track?.getSettings?.(),
     inverted: matchMedia('(inverted-colors: inverted)').matches,
     dark: matchMedia('(prefers-color-scheme: dark)').matches,
     contrast: matchMedia('(prefers-contrast: more)').matches,
