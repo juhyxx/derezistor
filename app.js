@@ -231,7 +231,7 @@ function debugSend(r) {
     ang: Math.round(r.ang * 180 / Math.PI), score: +r.score.toFixed(2), fine: !!r.fine,
     body: rnd(res.bodyRgb), span: [res.bodyLo, res.bodyHi], strip: res.strip,
     thr: res.threshold && +res.threshold.toFixed(1),
-    bands: res.bands.map(b => ({ x: [b.x0, b.x1], rgb: rnd(b.rgb), id: b.id, alts: b.alts })),
+    bands: res.bands.map(b => ({ x: [b.x0, b.x1], rgb: rnd(b.raw || b.rgb), fix: b.raw && rnd(b.rgb), id: b.id, alts: b.alts })),
     reading: r.result ? r.result.ids.join('-') : null,
     value: r.result ? formatOhms(r.result.d.ohms) : null,
     shown: valueEl.textContent + ' ' + tolEl.textContent, stable: guide.classList.contains('ok'),

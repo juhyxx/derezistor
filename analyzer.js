@@ -306,6 +306,7 @@ function analyzeStrip(img, stripFrom, stripTo) {
     const keep = new Set([...bands].sort((p, q) => q.strength - p.strength).slice(0, 6));
     bands = bands.filter(b => keep.has(b));
   }
+  unmixBands(bands, bodyRgb);
   refineBands(bands);
 
   const plausible = bands.length >= 3 && bands.length <= 6;
@@ -322,7 +323,32 @@ function analyzeStrip(img, stripFrom, stripTo) {
 // absolutní barva hnědé a červené se mezi rezistory a osvětlením překrývá, ale na
 // stejném rezistoru je červená vždy „červenější“ (sytější, světlejší, odstín víc do
 // purpurova) než hnědá.
-export function _refine(bands) { return refineBands(bands); }
+export function _refine(bands, body) { if (body) unmixBands(bands, body); return refineBands(bands); }
+
+// Rozmazaný obraz (třeba na stole s texturou) přimíchá do úzkých pruhů barvu těla:
+// černá pak vyjde modročerná, hnědá šedá, červená fialová. Nejtmavší pruh by měl být
+// skoro černý, takže z něj se odhadne podíl přimíchané barvy těla a odečte se
+// ze všech pruhů. Strop 0,3 a bez zesvětlení (změřeno na snímcích z iPhonu).
+function unmixBands(bands, body) {
+  if (bands.length < 3 || !body) return;
+  const Ls = bands.map(b => rgbToLab(b.rgb)[0]);
+  const i = Ls.indexOf(Math.min(...Ls));
+  if (Ls[i] > 40) return;
+  const a = Math.min(0.3, ...[0, 1, 2].map(k => bands[i].rgb[k] / Math.max(1, body[k])));
+  if (a < 0.03) return;
+  // jen když po odečtení zbude opravdu černá (jinak je nejtmavší třeba hnědá)
+  if (Math.max(...bands[i].rgb.map((v, k) => v - a * body[k])) > 40) return;
+  // a když má nejtmavší pruh zřetelný nádech barvy těla (neutrálně tmavá je prostě černá)
+  const lch = c => { const [, x, y] = rgbToLab(c); return [Math.hypot(x, y), Math.atan2(y, x) * 180 / Math.PI]; };
+  const [dc, dh] = lch(bands[i].rgb), [bc, bh] = lch(body);
+  const dHue = Math.abs(((dh - bh + 540) % 360) - 180);
+  if (dc < 12 || bc < 12 || dHue > 45) return;
+  for (const b of bands) {
+    b.raw = b.rgb;
+    b.rgb = b.rgb.map((v, k) => clamp(v - a * body[k], 0, 255));
+    Object.assign(b, classify(b.rgb));
+  }
+}
 function refineBands(bands) {
   const info = bands.map(b => {
     const [L, a, bb] = rgbToLab(b.rgb);
