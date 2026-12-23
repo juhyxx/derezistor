@@ -19,7 +19,7 @@ html, body {
 #tol { font-size: clamp(18px, 5vw, 28px); font-weight: 600; margin-top: 6px; min-height: 1.2em; opacity: .9; }
 
 #guide {
-  position: relative; width: 78vw; max-width: 560px; aspect-ratio: 3 / 1;
+  position: relative; width: 78vw; max-width: 560px; aspect-ratio: 2.4 / 1;
   border: 2px solid rgba(255,255,255,.9); border-radius: 14px;
   box-shadow: 0 0 0 100vmax rgba(0,0,0,.35);
 }
@@ -71,6 +71,10 @@ html, body {
   background: rgba(0,0,0,.75); padding: 8px 14px; border-radius: 18px; font-size: 14px; max-width: 90vw;
 }
 #video, #still { transform-origin: 50% 50%; }
+#mark { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+body.frozen #guide { visibility: hidden; }
+body.frozen #hint { visibility: hidden; }
+#resume { background: #3ddc84 !important; color: #000 !important; font-size: 22px !important; }
 #torch.on { background: #ffd84a; }
 #paused {
   position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(170px + env(safe-area-inset-bottom));

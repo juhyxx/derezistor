@@ -176,19 +176,106 @@ function loop(t) {
   const img = grabGuide();
   if (!img) return;
 
-  const res = analyze(img);
-  let result = null;
-  const n = res.bands.length;
-  if (res.ok && n >= 3 && n <= 6) {
-    const o = orient(res.bands.map(b => b.id), res.bands.map(b => b.center), res.width);
-    const d = decode(o.ids);
-    // běžné rezistory: 0,1 Ω až 100 MΩ; mimo to je skoro jistě chybné čtení
-    if (d && !d.errors.length && d.ohms >= 0.1 && d.ohms <= 100e6) result = { key: o.ids.join(','), ids: o.ids, d };
-  }
-
+  const result = interpret(analyze(img));
   history.push(result);
   if (history.length > 7) history.shift();
   render();
+}
+
+// z nalezených pruhů hodnota, nebo null když čtení nedává smysl
+function interpret(res) {
+  const n = res.bands.length;
+  if (!res.ok || n < 3 || n > 6) return null;
+  const o = orient(res.bands.map(b => b.id), res.bands.map(b => b.center), res.width);
+  const d = decode(o.ids);
+  // běžné rezistory: 0,1 Ω až 100 MΩ; mimo to je skoro jistě chybné čtení
+  if (!d || d.errors.length || d.ohms < 0.1 || d.ohms > 100e6) return null;
+  return { key: o.ids.join(','), ids: o.ids, d };
+}
+
+// ---------- klepnutí na rezistor ----------
+// bod na obrazovce -> souřadnice ve snímku kamery (object-fit: cover + digitální zoom)
+function viewToSource(px, py) {
+  const vw = video.videoWidth, vh = video.videoHeight;
+  const W = window.innerWidth, H = window.innerHeight;
+  const s = Math.max(W / vw, H / vh);
+  const ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
+  const x = W / 2 + (px - W / 2) / digital, y = H / 2 + (py - H / 2) / digital;
+  return { x: (x - ox) / s, y: (y - oy) / s, k: s * digital };   // k = px obrazovky na px snímku
+}
+
+// otočený výřez snímku: střed (cx, cy), délka len, úhel ang -> ImageData 3:1
+const TAP_W = 200;
+function cropRotated(src, cx, cy, len, ang) {
+  const outH = Math.round(TAP_W / 3);
+  work.width = TAP_W; work.height = outH;
+  wctx.setTransform(1, 0, 0, 1, 0, 0);
+  wctx.fillStyle = '#000'; wctx.fillRect(0, 0, TAP_W, outH);
+  wctx.translate(TAP_W / 2, outH / 2);
+  wctx.scale(TAP_W / len, TAP_W / len);
+  wctx.rotate(-ang);
+  wctx.translate(-cx, -cy);
+  wctx.drawImage(src, 0, 0);
+  wctx.setTransform(1, 0, 0, 1, 0, 0);
+  return wctx.getImageData(0, 0, TAP_W, outH);
+}
+
+// zkusí kolem bodu různé velikosti a náklony a vybere nejlepší čtení
+function tapAnalyze(px, py) {
+  const p = viewToSource(px, py);
+  const W = window.innerWidth;
+  const cands = [];
+  const tryOne = (len, ang) => {
+    const res = analyze(cropRotated(still, p.x, p.y, len, ang));
+    const result = interpret(res);
+    // tělo nesmí sahat k okraji výřezu; fyzická délka těla ve snímku
+    const whole = !!res.bodyHi && res.bodyLo > TAP_W * 0.03 && res.bodyHi < TAP_W * 0.97;
+    const bodyLen = res.bodyHi ? (res.bodyHi - res.bodyLo) / TAP_W * len : 0;
+    const c = { len, ang, res, result, whole, bodyLen, score: res.score };
+    cands.push(c);
+    return c;
+  };
+  for (const f of [0.25, 0.4, 0.6, 0.85])
+    for (const deg of [-30, -15, 0, 15, 30]) tryOne(f * W / p.k, deg * Math.PI / 180);
+
+  // Kus rezistoru taky může dát „platné“ čtení (méně pruhů), ale jeho tělo je kratší.
+  // Mezi platnými čteními s celým tělem ve výřezu proto vyhrává nejdelší tělo,
+  // mezi podobně dlouhými pak skóre.
+  const pick = list => {
+    const good = list.filter(c => c.result && c.whole);
+    if (!good.length) return null;
+    const maxLen = Math.max(...good.map(c => c.bodyLen));
+    return good.filter(c => c.bodyLen >= maxLen * 0.85).sort((a, b) => b.score - a.score)[0];
+  };
+  let best = pick(cands);
+  if (best) {                       // doladit náklon
+    for (const d of [-7.5, 7.5]) tryOne(best.len, best.ang + d * Math.PI / 180);
+    best = pick(cands);
+  } else best = cands.sort((a, b) => b.score - a.score)[0];
+  return { ...best, px, py, k: p.k };
+}
+
+// vyznačí v obraze, co se přečetlo (tělo a pruhy)
+function drawMark(t) {
+  const c = $('mark'), dpr = window.devicePixelRatio || 1;
+  c.width = innerWidth * dpr; c.height = innerHeight * dpr;
+  const g = c.getContext('2d');
+  g.scale(dpr, dpr);
+  if (!t) return;
+  const L = t.len * t.k, toX = x => (x / TAP_W - 0.5) * L;
+  const h = L / 3 * 0.35;
+  g.translate(t.px, t.py); g.rotate(t.ang);
+  g.lineWidth = 3;
+  g.strokeStyle = t.result ? '#3ddc84' : '#ff5a5a';
+  if (t.res.bodyHi) {
+    const x0 = toX(t.res.bodyLo), x1 = toX(t.res.bodyHi);
+    g.strokeRect(x0, -h, x1 - x0, 2 * h);
+    if (t.result) for (const b of t.res.bands) {
+      g.beginPath(); g.moveTo(toX(b.x0 + (b.x1 - b.x0) / 2), -h - 8); g.lineTo(toX(b.x0 + (b.x1 - b.x0) / 2), -h); g.stroke();
+    }
+  } else {
+    g.beginPath(); g.arc(0, 0, 18, 0, 2 * Math.PI); g.stroke();
+  }
 }
 
 // zobrazí výsledek, který se v posledních snímcích opakuje nejčastěji
@@ -244,21 +331,47 @@ function meaning(c, role) {
 }
 
 // ---------- ovládání ----------
-// klepnutí kamkoli: zastavit / pokračovat (aby šla hodnota v klidu přečíst)
+// klepnutí na rezistor v obraze: zastavit obraz a přečíst rezistor v místě klepnutí
 document.addEventListener('click', e => {
-  if (e.target.closest('#controls, #focusRow') || !track) return;
-  paused = !paused;
-  $('paused').hidden = !paused;
-  if (paused) {
+  if (e.target.closest('#controls, #focusRow') || !track || !video.videoWidth) return;
+  if (!paused) {
+    paused = true;
     still.width = video.videoWidth; still.height = video.videoHeight;
     still.getContext('2d').drawImage(video, 0, 0);
     still.hidden = false;
+    document.body.classList.add('frozen');
+    $('resume').hidden = false;
     navigator.vibrate?.(30);
-  } else {
-    still.hidden = true;
-    history = [];
-    focus();
   }
+  valueEl.textContent = '…';
+  drawMark(null);
+  // nechat překreslit obrazovku, pak teprve počítat (trvá desetiny sekundy)
+  const x = e.clientX, y = e.clientY;
+  setTimeout(() => readAt(x, y), 30);
+});
+
+function readAt(x, y) {
+  const t = tapAnalyze(x, y);
+  drawMark(t);
+  guide.classList.remove('ok');
+  valueEl.classList.remove('weak');
+  if (t.result) { shownKey = null; show(t.result); $('toast').hidden = true; }
+  else {
+    show(null);
+    valueEl.textContent = '?';
+    toast('Tady jsem rezistor nenašel, klepni přímo doprostřed jeho těla');
+  }
+}
+
+// zpět na živý obraz
+$('resume').addEventListener('click', () => {
+  paused = false;
+  still.hidden = true;
+  document.body.classList.remove('frozen');
+  $('resume').hidden = true;
+  drawMark(null);
+  history = [];
+  focus();
 });
 
 $('focus').addEventListener('input', e => {

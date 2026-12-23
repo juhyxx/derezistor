@@ -17,6 +17,7 @@
 <body>
   <video id="video" playsinline muted autoplay></video>
   <canvas id="still" hidden></canvas>
+  <canvas id="mark"></canvas>
 
   <div id="overlay">
     <div id="readout">
@@ -27,7 +28,7 @@
     <div id="guide"><span class="tick l"></span><span class="tick r"></span></div>
 
     <div id="colors"></div>
-    <div id="hint">Drž telefon asi 15–20 cm od rezistoru a zoomem ho zvětši, aby tělo vyplnilo rámeček</div>
+    <div id="hint">Klepni na rezistor v obraze, nebo ho zarovnej do rámečku. Drž telefon 15–20 cm od něj a přibliž zoomem.</div>
   </div>
 
   <div id="controls">
@@ -38,6 +39,7 @@
         <button data-z="1">1×</button><button data-z="2">2×</button><button data-z="3">3×</button>
       </div>
       <button id="torch" hidden aria-label="Svítilna">💡</button>
+      <button id="resume" hidden aria-label="Zpět na živý obraz">▶</button>
     </div>
   </div>
   <div id="focusRow" hidden>
@@ -46,7 +48,6 @@
     <button id="focusAuto">Auto</button>
   </div>
   <div id="toast" hidden></div>
-  <div id="paused" hidden>Zastaveno, klepni pro pokračování</div>
 
   <div id="error" hidden></div>
 
