@@ -380,9 +380,21 @@ function drawResistor(r) {
   g.scale(dpr, dpr);
   const bx = 40, bw = 220, by = 8, bh = 44;
   const rr = (x, y, w, h, rad) => { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, rad) : g.rect(x, y, w, h); };
-  g.fillStyle = '#c9ccd1';                              // vývody
-  rr(2, 27, W - 4, 6, 3); g.fill();
-  const body = () => rr(bx, by, bw, bh, 6);
+  const vgrad = (y0, y1, stops) => {
+    const gr = g.createLinearGradient(0, y0, 0, y1);
+    stops.forEach(([o, c]) => gr.addColorStop(o, c));
+    return gr;
+  };
+
+  // vývody: lesklý kovový drát
+  g.fillStyle = vgrad(26, 34, [[0, '#8c9096'], [0.35, '#f4f6f8'], [0.6, '#c3c7cc'], [1, '#6c7076']]);
+  rr(2, 26, W - 4, 8, 4); g.fill();
+
+  // stín pod tělem
+  g.fillStyle = 'rgba(0,0,0,.35)';
+  rr(bx + 3, by + 4, bw, bh, 7); g.fill();
+
+  const body = () => rr(bx, by, bw, bh, 7);
   g.fillStyle = '#2f74d0'; body(); g.fill();
   g.save(); body(); g.clip();
   r.ids.forEach((id, i) => {
@@ -392,8 +404,25 @@ function drawResistor(r) {
     g.fillStyle = COLOR[id].css;
     g.fillRect(x, by, w, bh);
   });
+  // válcové stínování přes tělo i pruhy: světlo shora, tma dole
+  g.fillStyle = vgrad(by, by + bh, [
+    [0, 'rgba(255,255,255,.30)'], [0.18, 'rgba(255,255,255,.12)'], [0.45, 'rgba(255,255,255,0)'],
+    [0.7, 'rgba(0,0,0,.12)'], [1, 'rgba(0,0,0,.55)'],
+  ]);
+  g.fillRect(bx, by, bw, bh);
+  // lesklý odlesk podél těla
+  g.fillStyle = vgrad(by + bh * 0.16, by + bh * 0.34, [
+    [0, 'rgba(255,255,255,0)'], [0.5, 'rgba(255,255,255,.75)'], [1, 'rgba(255,255,255,0)'],
+  ]);
+  g.fillRect(bx + 10, by + bh * 0.16, bw - 20, bh * 0.18);
+  // zaoblené konce: ztmavení k okrajům
+  for (const [x0, x1] of [[bx, bx + 14], [bx + bw, bx + bw - 14]]) {
+    const gr = g.createLinearGradient(x0, 0, x1, 0);
+    gr.addColorStop(0, 'rgba(0,0,0,.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.fillRect(Math.min(x0, x1), by, 14, bh);
+  }
   g.restore();
-  g.strokeStyle = '#0b2a55'; g.lineWidth = 2; body(); g.stroke();
+  g.strokeStyle = 'rgba(5,25,60,.9)'; g.lineWidth = 1.5; body(); g.stroke();
   return cv;
 }
 
