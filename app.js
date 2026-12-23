@@ -77,6 +77,8 @@ async function openStream(id) {
   await applyZoom();
   setupFocusSlider();
   focus();
+  // svítilna se zapne sama (pruhy jsou pak mnohem lépe vidět), pokud ji uživatel nevypnul
+  if (caps.torch && localStorage.getItem('torch') !== 'off') setTorch(true);
 }
 
 // ruční ostření (jen kde to prohlížeč umí, typicky Chrome na Androidu)
@@ -266,7 +268,9 @@ function loop(t) {
 function interpret(res) {
   const n = res.bands.length;
   if (!res.ok || n < 3 || n > 6) return null;
-  const o = orient(res.bands.map(b => b.id), res.bands.map(b => b.center), res.width, res.bands.map(b => b.x1 - b.x0 + 1));
+  const bodyLen = res.bodyHi - res.bodyLo + 1;          // středy pruhů jsou od začátku těla
+  const widths = res.bands.map(b => b.x1 - b.x0 + 1);
+  const o = orient(res.bands.map(b => b.id), res.bands.map(b => b.center), bodyLen, widths);
   const d = decode(o.ids);
   // běžné rezistory: 0,1 Ω až 100 MΩ; mimo to je skoro jistě chybné čtení
   if (!d || d.errors.length || d.ohms < 0.1 || d.ohms > 100e6) return null;
@@ -275,7 +279,10 @@ function interpret(res) {
   // 3 pruhy a 4 pruhy bez zlaté/stříbrné tolerance bývají neúplné čtení (chybí pruh)
   if (n === 3) return null;
   if (n === 4 && !['gold', 'silver'].includes(o.ids[3])) return null;
-  return { key: o.ids.join(','), ids: o.ids, d };
+  // poloha a šířka pruhů na těle (0–1) pro nakreslení rezistoru
+  let geo = res.bands.map((b, i) => ({ x: b.center / bodyLen, w: widths[i] / bodyLen }));
+  if (o.reversed) geo = geo.map(g => ({ x: 1 - g.x, w: g.w })).reverse();
+  return { key: o.ids.join(','), ids: o.ids, d, geo };
 }
 
 // Výsledek, který se v posledních snímcích opakuje (aspoň 3 ze 7), se zobrazí
@@ -305,11 +312,29 @@ function show(r) {
   valueEl.textContent = formatOhms(r.d.ohms);
   tolEl.textContent = formatTol(r.d.tol) + (r.d.tc ? ` · ${r.d.tc} ppm/K` : '');
   const roles = layout(r.ids.length);
-  colorsEl.innerHTML = r.ids.map((id, i) => {
+  colorsEl.innerHTML = drawResistor(r) + '<div class="labels">' + r.ids.map((id, i) => {
     const c = COLOR[id];
     return `<div class="chip"><div class="sw" style="background:${c.css}"></div>` +
       `<div class="nm">${c.name}</div><div class="mn">${meaning(c, roles[i])}</div></div>`;
+  }).join('') + '</div>';
+}
+
+// rezistor nakreslený s přečtenými pruhy tam, kde je aplikace na těle našla
+// (jednoduché plné tvary: přechody a průhlednost iOS vykresluje jinak)
+function drawResistor(r) {
+  const W = 300, H = 60, bx = 40, bw = 220, by = 8, bh = 44;
+  const bands = r.ids.map((id, i) => {
+    const g = r.geo?.[i] || { x: (i + 0.7) / (r.ids.length + 0.6), w: 0.07 };
+    const w = Math.max(9, Math.min(24, g.w * bw));
+    const x = bx + Math.max(0.08, Math.min(0.92, g.x)) * bw - w / 2;
+    return `<rect x="${x.toFixed(1)}" y="${by}" width="${w.toFixed(1)}" height="${bh}" fill="${COLOR[id].css}"/>`;
   }).join('');
+  return `<svg class="res" viewBox="0 0 ${W} ${H}" aria-hidden="true">
+    <rect x="2" y="27" width="${W - 4}" height="6" rx="3" fill="#c9ccd1"/>
+    <rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="6" fill="#2f74d0"/>
+    ${bands}
+    <rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="6" fill="none" stroke="#0b2a55" stroke-width="2"/>
+  </svg>`;
 }
 
 // co daný pruh znamená podle své pozice
@@ -361,12 +386,20 @@ function toast(msg) {
 }
 
 let torchOn = false;
-$('torch').addEventListener('click', async () => {
-  torchOn = !torchOn;
+async function setTorch(on) {
   try {
-    await track.applyConstraints({ advanced: [{ torch: torchOn }] });
-    $('torch').classList.toggle('on', torchOn);
+    await track.applyConstraints({ advanced: [{ torch: on }] });
+    torchOn = on;
   } catch { torchOn = false; }
+  $('torch').classList.toggle('on', torchOn);
+}
+$('torch').addEventListener('click', async () => {
+  await setTorch(!torchOn);
+  localStorage.setItem('torch', torchOn ? 'on' : 'off');
+});
+// po návratu do aplikace iOS svítilnu zhasne: znovu ji rozsvítit
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && caps.torch && localStorage.getItem('torch') !== 'off') setTorch(true);
 });
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

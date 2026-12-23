@@ -9,7 +9,7 @@ html, body {
 }
 #overlay {
   position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 4vh; padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom);
+  gap: 2.5vh; padding: env(safe-area-inset-top) 8px calc(96px + env(safe-area-inset-bottom));
   pointer-events: none;
 }
 #readout, #colors, #hint { position: relative; z-index: 1; }
@@ -19,17 +19,19 @@ html, body {
 #tol { font-size: clamp(18px, 5vw, 28px); font-weight: 600; margin-top: 6px; min-height: 1.2em; opacity: .9; }
 
 #guide {
-  position: relative; width: 78vw; max-width: 560px; aspect-ratio: 2.4 / 1;
+  position: relative; width: 94vw; max-width: 720px; aspect-ratio: 2 / 1;
   border: 2px solid rgba(255,255,255,.9); border-radius: 14px;
   box-shadow: 0 0 0 100vmax rgba(0,0,0,.35);
 }
 #guide.ok { border-color: #3ddc84; }
 #guide .tick { position: absolute; top: 50%; width: 14px; height: 2px; background: rgba(255,255,255,.9); }
-#guide .tick.l { left: -14px; } #guide .tick.r { right: -14px; }
+#guide .tick.l { left: 0; } #guide .tick.r { right: 0; }
 
-#colors { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; min-height: 92px; align-content: flex-start; }
+#colors { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 140px; width: 100%; }
+#colors .res { width: min(86vw, 420px); height: auto; filter: drop-shadow(0 2px 6px rgba(0,0,0,.7)); }
+#colors .labels { display: flex; gap: 6px; justify-content: center; }
 .chip { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 50px; }
-.chip .sw { width: 40px; height: 40px; border-radius: 10px; border: 2px solid rgba(255,255,255,.85); box-shadow: 0 2px 8px rgba(0,0,0,.6); }
+.chip .sw { width: 22px; height: 22px; border-radius: 10px; border: 2px solid rgba(255,255,255,.85); box-shadow: 0 2px 8px rgba(0,0,0,.6); }
 .chip .mn { font-size: 15px; font-weight: 800; text-shadow: 0 1px 4px #000, 0 0 2px #000; white-space: nowrap; }
 .chip .nm { font-size: 13px; font-weight: 600; text-shadow: 0 1px 4px #000, 0 0 2px #000; white-space: nowrap; }
 
