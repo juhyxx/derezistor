@@ -40,14 +40,44 @@ export function rgbToLab([r, g, b]) {
   return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
 }
 const dE = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-// pro klasifikaci méně váží světlost (osvětlení se mění víc než odstín)
-const dEw = (a, b) => Math.hypot(0.6 * (a[0] - b[0]), a[1] - b[1], a[2] - b[2]);
-
-const REF_LAB = COLORS.map(c => ({ id: c.id, lab: rgbToLab(c.ref) }));
+// Klasifikace v LCh (světlost, sytost, odstín): rozhoduje hlavně odstín a sytost,
+// světlost méně (pruhy bývají na fotce tmavší a jas se mění s osvětlením).
+// Každá barva má i tmavší/světlejší variantu, jak ji typicky zachytí fotoaparát.
+const REFS = {
+  black: [[22, 22, 22]],
+  brown: [[100, 55, 30], [70, 40, 25], [120, 70, 45]],
+  red: [[190, 35, 35], [130, 20, 35], [160, 25, 45]],
+  orange: [[230, 115, 30], [200, 90, 30]],
+  yellow: [[230, 205, 45], [190, 170, 40]],
+  green: [[35, 140, 65], [25, 100, 50]],
+  blue: [[35, 75, 180], [25, 50, 130]],
+  violet: [[120, 55, 155], [80, 40, 110]],
+  gray: [[128, 128, 128]],
+  white: [[238, 238, 238]],
+  gold: [[180, 145, 70], [150, 115, 55]],
+  silver: [[178, 178, 184]],
+};
+const W_L = 0.6, W_C = 1, W_H = 1;
+function lch(rgb) {
+  const [L, a, b] = rgbToLab(rgb);
+  return [L, Math.hypot(a, b), Math.atan2(b, a)];
+}
+function dLch(p, q) {
+  let dh = Math.abs(p[2] - q[2]);
+  if (dh > Math.PI) dh = 2 * Math.PI - dh;
+  const dH = 2 * Math.sqrt(p[1] * q[1]) * Math.sin(dh / 2);
+  return Math.hypot(W_L * (p[0] - q[0]), W_C * (p[1] - q[1]), W_H * dH);
+}
+const REF_LCH = Object.entries(REFS).flatMap(([id, list]) => list.map(rgb => ({ id, l: lch(rgb) })));
 
 export function classify(rgb) {
-  const lab = rgbToLab(rgb);
-  const ranked = REF_LAB.map(r => ({ id: r.id, d: dEw(lab, r.lab) })).sort((a, b) => a.d - b.d);
+  const p = lch(rgb);
+  const best = new Map();
+  for (const r of REF_LCH) {
+    const d = dLch(p, r.l);
+    if (!best.has(r.id) || d < best.get(r.id)) best.set(r.id, d);
+  }
+  const ranked = [...best].map(([id, d]) => ({ id, d })).sort((a, b) => a.d - b.d);
   return { id: ranked[0].id, alts: ranked.slice(1, 3).map(r => r.id), dist: ranked[0].d };
 }
 
@@ -60,16 +90,23 @@ export function extractProfile(img, stripFrom = 0.3, stripTo = 0.7) {
   const n = y1 - y0;
   const lo = Math.floor(n * 0.1), hi = Math.max(lo + 1, Math.floor(n * 0.7));
   const prof = new Array(w);
-  const px = new Array(n);
+  // typovaná pole místo malých polí na pixel (rychlejší, bez úklidu paměti)
+  const lum = new Float32Array(n), idx = new Uint16Array(n);
   for (let x = 0; x < w; x++) {
     for (let k = 0; k < n; k++) {
       const i = ((y0 + k) * w + x) * 4;
-      const r = data[i], g = data[i + 1], b = data[i + 2];
-      px[k] = [r, g, b, r * 0.299 + g * 0.587 + b * 0.114];
+      lum[k] = data[i] * 0.299 + data[i + 1] * 0.587 + data[i + 2] * 0.114;
+      idx[k] = k;
+      // řazení vkládáním podle jasu (n je malé)
+      let j = k;
+      while (j > 0 && lum[idx[j - 1]] > lum[k]) { idx[j] = idx[j - 1]; j--; }
+      idx[j] = k;
     }
-    px.sort((a, b) => a[3] - b[3]);
     let r = 0, g = 0, b = 0;
-    for (let k = lo; k < hi; k++) { r += px[k][0]; g += px[k][1]; b += px[k][2]; }
+    for (let k = lo; k < hi; k++) {
+      const i = ((y0 + idx[k]) * w + x) * 4;
+      r += data[i]; g += data[i + 1]; b += data[i + 2];
+    }
     const c = hi - lo;
     prof[x] = [r / c, g / c, b / c];
   }
@@ -147,6 +184,12 @@ export function analyze(img) {
 // Shluky podobných barev v profilu (hladově od nejhustšího).
 function clusters(lab, w) {
   const step = Math.max(1, Math.floor(w / 100));
+  const L = new Float32Array(w), A = new Float32Array(w), B = new Float32Array(w);
+  for (let x = 0; x < w; x++) { L[x] = lab[x][0]; A[x] = lab[x][1]; B[x] = lab[x][2]; }
+  const near = (i, j) => {                  // ΔE < 12, bez odmocniny
+    const dl = L[i] - L[j], da = A[i] - A[j], db = B[i] - B[j];
+    return dl * dl + da * da + db * db < 144;
+  };
   const free = new Uint8Array(w).fill(1);
   const out = [];
   for (let k = 0; k < 4; k++) {
@@ -154,12 +197,12 @@ function clusters(lab, w) {
     for (let i = 0; i < w; i += step) {
       if (!free[i]) continue;
       let c = 0;
-      for (let j = 0; j < w; j += step) if (free[j] && dE(lab[i], lab[j]) < 12) c++;
+      for (let j = 0; j < w; j += step) if (free[j] && near(i, j)) c++;
       if (c > bestC) { bestC = c; bestI = i; }
     }
     if (bestI < 0) break;
     const members = [];
-    for (let j = 0; j < w; j++) if (free[j] && dE(lab[bestI], lab[j]) < 12) { members.push(j); free[j] = 0; }
+    for (let j = 0; j < w; j++) if (free[j] && near(bestI, j)) { members.push(j); free[j] = 0; }
     if (members.length < w * 0.08) break;
     out.push({ seed: bestI, members });
   }
