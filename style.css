@@ -4,7 +4,7 @@ html, body {
   font-family: -apple-system, system-ui, "Segoe UI", Roboto, sans-serif;
   user-select: none; -webkit-user-select: none; touch-action: manipulation;
 }
-#video, #still {
+#video {
   position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover;
 }
 #overlay {
@@ -70,16 +70,9 @@ html, body {
   position: fixed; left: 50%; top: calc(16px + env(safe-area-inset-top)); transform: translateX(-50%);
   background: rgba(0,0,0,.75); padding: 8px 14px; border-radius: 18px; font-size: 14px; max-width: 90vw;
 }
-#video, #still { transform-origin: 50% 50%; }
+#video { transform-origin: 50% 50%; }
 #mark { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-body.frozen #guide { visibility: hidden; }
-body.frozen #hint { visibility: hidden; }
-#resume { background: #3ddc84 !important; color: #000 !important; font-size: 22px !important; }
 #torch.on { background: #ffd84a; }
-#paused {
-  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(170px + env(safe-area-inset-bottom));
-  background: rgba(0,0,0,.65); padding: 8px 14px; border-radius: 20px; font-size: 14px;
-}
 #error {
   position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
   padding: 32px; font-size: 18px; line-height: 1.5; background: #111;

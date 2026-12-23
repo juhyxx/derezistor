@@ -1,7 +1,7 @@
 import { analyze, orient, decode, formatOhms, formatTol, layout, COLOR } from './analyzer.js';
 
 const $ = id => document.getElementById(id);
-const video = $('video'), still = $('still'), guide = $('guide');
+const video = $('video'), guide = $('guide');
 const valueEl = $('value'), tolEl = $('tol'), colorsEl = $('colors'), hintEl = $('hint');
 
 const work = document.createElement('canvas');
@@ -9,7 +9,6 @@ const wctx = work.getContext('2d', { willReadFrequently: true });
 
 let track = null;
 let caps = {};
-let paused = false;
 let looping = false;
 let zoom = Number(localStorage.getItem('zoom')) || 2;   // požadovaný zoom
 let digital = 1;           // část zoomu dělaná výřezem (když kamera neumí zoom sama)
@@ -117,7 +116,7 @@ async function applyZoom() {
   }
   digital = Math.max(1, want / hw);
   const t = digital > 1 ? `scale(${digital})` : '';
-  video.style.transform = still.style.transform = t;
+  video.style.transform = t;
   document.querySelectorAll('#zoom button').forEach(b => b.classList.toggle('on', Number(b.dataset.z) === zoom));
 }
 
@@ -143,41 +142,95 @@ function fail(msg) {
   el.hidden = false;
 }
 
-// ---------- výřez rámečku z obrazu kamery ----------
-function grabGuide() {
+// ---------- živé čtení ----------
+// bod na obrazovce -> souřadnice ve snímku kamery (object-fit: cover + digitální zoom)
+function viewToSource(px, py) {
   const vw = video.videoWidth, vh = video.videoHeight;
-  if (!vw) return null;
   const W = window.innerWidth, H = window.innerHeight;
-  const s = Math.max(W / vw, H / vh);           // object-fit: cover
+  const s = Math.max(W / vw, H / vh);
   const ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
-  const r = guide.getBoundingClientRect();
-  // digitální zoom = CSS scale kolem středu obrazovky -> přepočet rámečku zpět
-  const g = {
-    left: W / 2 + (r.left - W / 2) / digital, top: H / 2 + (r.top - H / 2) / digital,
-    width: r.width / digital, height: r.height / digital,
-  };
-  const inset = 3 / digital;                      // nebrat rámeček samotný
-  const sx = (g.left + inset - ox) / s, sy = (g.top + inset - oy) / s;
-  const sw = (g.width - 2 * inset) / s, sh = (g.height - 2 * inset) / s;
-  const outW = Math.min(360, Math.round(sw));
-  if (!(outW >= 16)) return null;                 // video ještě/už nemá obraz
-  const outH = Math.max(8, Math.round(outW * sh / sw));
+  const x = W / 2 + (px - W / 2) / digital, y = H / 2 + (py - H / 2) / digital;
+  return { x: (x - ox) / s, y: (y - oy) / s, k: s * digital };   // k = px obrazovky na px snímku
+}
+
+// otočený výřez snímku se středem (cx, cy), délkou len a náklonem ang
+const LIVE_W = 240;
+function cropRotated(src, cx, cy, len, ang, outW, outH) {
   work.width = outW; work.height = outH;
-  wctx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
+  wctx.setTransform(1, 0, 0, 1, 0, 0);
+  wctx.fillStyle = '#000'; wctx.fillRect(0, 0, outW, outH);
+  wctx.translate(outW / 2, outH / 2);
+  wctx.scale(outW / len, outW / len);
+  wctx.rotate(-ang);
+  wctx.translate(-cx, -cy);
+  wctx.drawImage(src, 0, 0);
+  wctx.setTransform(1, 0, 0, 1, 0, 0);
   return wctx.getImageData(0, 0, outW, outH);
+}
+
+// Rezistor nemusí ležet vodorovně: zkoušejí se náklony. V každém snímku ten, který
+// naposledy vyšel nejlépe, a dva další na střídačku (všech pět by bylo na mobil moc).
+const ANGLES = [0, -10, 10, -20, 20].map(d => d * Math.PI / 180);
+let bestAngle = 0, explore = 0;
+
+function readGuide() {
+  if (!video.videoWidth) return null;
+  const r = guide.getBoundingClientRect();
+  if (r.width < 20) return null;
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const L = r.width - 6, Hh = r.height - 6;            // bez rámečku samotného
+  const c = viewToSource(cx, cy);
+  const outH = Math.round(LIVE_W * Hh / L);
+  const tryAng = i => {
+    const res = analyze(cropRotated(video, c.x, c.y, L / c.k, ANGLES[i], LIVE_W, outH));
+    const result = interpret(res);
+    return { i, res, result, score: res.score + (result ? 1 : 0) };
+  };
+  const cands = [tryAng(bestAngle)];
+  const others = ANGLES.map((_, i) => i).filter(i => i !== bestAngle);
+  for (let k = 0; k < 2; k++) cands.push(tryAng(others[explore++ % others.length]));
+  const best = cands.sort((a, b) => b.score - a.score)[0];
+  bestAngle = best.i;
+  return { ...best, ang: ANGLES[best.i], cx, cy, L, Hh };
+}
+
+// v obraze vyznačí, co se právě rozeznalo: tělo a nad ním pruhy v rozeznané barvě
+function drawLive(t) {
+  const c = $('mark'), dpr = window.devicePixelRatio || 1;
+  const W = innerWidth, H = innerHeight;
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) {
+    c.width = Math.round(W * dpr); c.height = Math.round(H * dpr);
+  }
+  const g = c.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  if (!t || !t.res.bodyHi) return;
+  const toX = x => (x / LIVE_W - 0.5) * t.L;
+  const yc = (t.res.strip - 0.5) * t.Hh, h = t.Hh * 0.12;   // pás, kde rezistor leží
+  g.translate(t.cx, t.cy);
+  g.rotate(t.ang);
+  g.lineWidth = 2;
+  g.strokeStyle = t.result ? '#3ddc84' : 'rgba(255,255,255,.6)';
+  g.strokeRect(toX(t.res.bodyLo), yc - h, toX(t.res.bodyHi) - toX(t.res.bodyLo), 2 * h);
+  for (const b of t.res.bands) {
+    const x0 = toX(b.x0), w = Math.max(4, toX(b.x1 + 1) - x0);
+    g.fillStyle = COLOR[b.id].css;
+    g.fillRect(x0, yc - h - 16, w, 12);
+    g.lineWidth = 1.5; g.strokeStyle = '#fff';
+    g.strokeRect(x0, yc - h - 16, w, 12);
+  }
 }
 
 // ---------- smyčka ----------
 let lastRun = 0;
 function loop(t) {
   requestAnimationFrame(loop);
-  if (paused || t - lastRun < 150) return;
+  if (t - lastRun < 150) return;
   lastRun = t;
-  const img = grabGuide();
-  if (!img) return;
-
-  const result = interpret(analyze(img));
-  history.push(result);
+  const r = readGuide();
+  if (!r) return;
+  drawLive(r);
+  history.push(r.result);
   if (history.length > 7) history.shift();
   render();
 }
@@ -193,110 +246,16 @@ function interpret(res) {
   return { key: o.ids.join(','), ids: o.ids, d };
 }
 
-// ---------- klepnutí na rezistor ----------
-// bod na obrazovce -> souřadnice ve snímku kamery (object-fit: cover + digitální zoom)
-function viewToSource(px, py) {
-  const vw = video.videoWidth, vh = video.videoHeight;
-  const W = window.innerWidth, H = window.innerHeight;
-  const s = Math.max(W / vw, H / vh);
-  const ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
-  const x = W / 2 + (px - W / 2) / digital, y = H / 2 + (py - H / 2) / digital;
-  return { x: (x - ox) / s, y: (y - oy) / s, k: s * digital };   // k = px obrazovky na px snímku
-}
-
-// otočený výřez snímku: střed (cx, cy), délka len, úhel ang -> ImageData 3:1
-const TAP_W = 200;
-function cropRotated(src, cx, cy, len, ang) {
-  const outH = Math.round(TAP_W / 3);
-  work.width = TAP_W; work.height = outH;
-  wctx.setTransform(1, 0, 0, 1, 0, 0);
-  wctx.fillStyle = '#000'; wctx.fillRect(0, 0, TAP_W, outH);
-  wctx.translate(TAP_W / 2, outH / 2);
-  wctx.scale(TAP_W / len, TAP_W / len);
-  wctx.rotate(-ang);
-  wctx.translate(-cx, -cy);
-  wctx.drawImage(src, 0, 0);
-  wctx.setTransform(1, 0, 0, 1, 0, 0);
-  return wctx.getImageData(0, 0, TAP_W, outH);
-}
-
-// zkusí kolem bodu různé velikosti a náklony a vybere nejlepší čtení
-function tapAnalyze(px, py) {
-  const p = viewToSource(px, py);
-  const W = window.innerWidth;
-  const cands = [];
-  const tryOne = (len, ang) => {
-    const res = analyze(cropRotated(still, p.x, p.y, len, ang));
-    const result = interpret(res);
-    // tělo nesmí sahat k okraji výřezu; fyzická délka těla ve snímku
-    const whole = !!res.bodyHi && res.bodyLo > TAP_W * 0.03 && res.bodyHi < TAP_W * 0.97;
-    const bodyLen = res.bodyHi ? (res.bodyHi - res.bodyLo) / TAP_W * len : 0;
-    const c = { len, ang, res, result, whole, bodyLen, score: res.score };
-    cands.push(c);
-    return c;
-  };
-  for (const f of [0.25, 0.4, 0.6, 0.85])
-    for (const deg of [-30, -15, 0, 15, 30]) tryOne(f * W / p.k, deg * Math.PI / 180);
-
-  // Kus rezistoru taky může dát „platné“ čtení (méně pruhů), ale jeho tělo je kratší.
-  // Mezi platnými čteními s celým tělem ve výřezu proto vyhrává nejdelší tělo,
-  // mezi podobně dlouhými pak skóre.
-  const pick = list => {
-    const good = list.filter(c => c.result && c.whole);
-    if (!good.length) return null;
-    const maxLen = Math.max(...good.map(c => c.bodyLen));
-    return good.filter(c => c.bodyLen >= maxLen * 0.85).sort((a, b) => b.score - a.score)[0];
-  };
-  let best = pick(cands);
-  if (best) {                       // doladit náklon
-    for (const d of [-7.5, 7.5]) tryOne(best.len, best.ang + d * Math.PI / 180);
-    best = pick(cands);
-  } else best = cands.sort((a, b) => b.score - a.score)[0];
-  return { ...best, px, py, k: p.k };
-}
-
-// vyznačí v obraze, co se přečetlo (tělo a pruhy)
-function drawMark(t) {
-  const c = $('mark'), dpr = window.devicePixelRatio || 1;
-  c.width = innerWidth * dpr; c.height = innerHeight * dpr;
-  const g = c.getContext('2d');
-  g.scale(dpr, dpr);
-  if (!t) return;
-  const L = t.len * t.k, toX = x => (x / TAP_W - 0.5) * L;
-  const h = L / 3 * 0.35;
-  g.translate(t.px, t.py); g.rotate(t.ang);
-  g.lineWidth = 3;
-  g.strokeStyle = t.result ? '#3ddc84' : '#ff5a5a';
-  if (t.res.bodyHi) {
-    const x0 = toX(t.res.bodyLo), x1 = toX(t.res.bodyHi);
-    g.strokeRect(x0, -h, x1 - x0, 2 * h);
-    if (t.result) for (const b of t.res.bands) {
-      g.beginPath(); g.moveTo(toX(b.x0 + (b.x1 - b.x0) / 2), -h - 8); g.lineTo(toX(b.x0 + (b.x1 - b.x0) / 2), -h); g.stroke();
-    }
-  } else {
-    g.beginPath(); g.arc(0, 0, 18, 0, 2 * Math.PI); g.stroke();
-  }
-}
-
-// zobrazí výsledek, který se v posledních snímcích opakuje nejčastěji
+// Výsledek, který se v posledních snímcích opakuje (aspoň 3 ze 7), se zobrazí
+// a zůstane na obrazovce, dokud se stejně spolehlivě nepřečte jiný.
 function render() {
   const counts = new Map();
   for (const r of history) if (r) counts.set(r.key, (counts.get(r.key) || 0) + 1);
   let best = null, bestN = 0;
   for (const [k, c] of counts) if (c > bestN) { bestN = c; best = k; }
-
   const stable = bestN >= 3;
   guide.classList.toggle('ok', stable);
-
-  if (!best) {
-    if (history.every(r => !r) && history.length >= 7) show(null);
-    return;
-  }
-  if (stable) {
-    const r = history.findLast(h => h && h.key === best);
-    show(r);
-  }
-  valueEl.classList.toggle('weak', !stable);
+  if (stable) show(history.findLast(h => h && h.key === best));
 }
 
 function show(r) {
@@ -331,49 +290,6 @@ function meaning(c, role) {
 }
 
 // ---------- ovládání ----------
-// klepnutí na rezistor v obraze: zastavit obraz a přečíst rezistor v místě klepnutí
-document.addEventListener('click', e => {
-  if (e.target.closest('#controls, #focusRow') || !track || !video.videoWidth) return;
-  if (!paused) {
-    paused = true;
-    still.width = video.videoWidth; still.height = video.videoHeight;
-    still.getContext('2d').drawImage(video, 0, 0);
-    still.hidden = false;
-    document.body.classList.add('frozen');
-    $('resume').hidden = false;
-    navigator.vibrate?.(30);
-  }
-  valueEl.textContent = '…';
-  drawMark(null);
-  // nechat překreslit obrazovku, pak teprve počítat (trvá desetiny sekundy)
-  const x = e.clientX, y = e.clientY;
-  setTimeout(() => readAt(x, y), 30);
-});
-
-function readAt(x, y) {
-  const t = tapAnalyze(x, y);
-  drawMark(t);
-  guide.classList.remove('ok');
-  valueEl.classList.remove('weak');
-  if (t.result) { shownKey = null; show(t.result); $('toast').hidden = true; }
-  else {
-    show(null);
-    valueEl.textContent = '?';
-    toast('Tady jsem rezistor nenašel, klepni přímo doprostřed jeho těla');
-  }
-}
-
-// zpět na živý obraz
-$('resume').addEventListener('click', () => {
-  paused = false;
-  still.hidden = true;
-  document.body.classList.remove('frozen');
-  $('resume').hidden = true;
-  drawMark(null);
-  history = [];
-  focus();
-});
-
 $('focus').addEventListener('input', e => {
   $('focusAuto').classList.remove('on');
   track?.applyConstraints({ advanced: [{ focusMode: 'manual', focusDistance: Number(e.target.value) }] }).catch(() => {});

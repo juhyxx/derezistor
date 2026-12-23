@@ -146,7 +146,7 @@ export function analyze(img) {
 
 // Shluky podobných barev v profilu (hladově od nejhustšího).
 function clusters(lab, w) {
-  const step = Math.max(1, Math.floor(w / 160));
+  const step = Math.max(1, Math.floor(w / 100));
   const free = new Uint8Array(w).fill(1);
   const out = [];
   for (let k = 0; k < 4; k++) {
@@ -252,6 +252,7 @@ function analyzeStrip(img, stripFrom, stripTo) {
   const plausible = bands.length >= 3 && bands.length <= 6;
   return {
     width: len, profile: prof, bodyRgb, bodyLo: lo, bodyHi: hi, bodyShare: body.coverage,
+    strip: (stripFrom + stripTo) / 2,
     threshold: thr, dist, bands, ok: plausible,
     // skóre pásu: jak dobře je vidět tělo + jak výrazné jsou pruhy
     score: body.score + (plausible ? 0.15 + Math.min(60, bands.reduce((t, b) => t + b.strength, 0) / bands.length) / 60 : 0),
