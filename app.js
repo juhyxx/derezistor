@@ -486,6 +486,54 @@ document.addEventListener('visibilitychange', () => {
 
 // Offline režim; v ladicím režimu (lokální server se self-signed certifikátem) ne,
 // tam by uložený service worker mohl zablokovat načtení stránky.
+// ---------- zatřesení telefonem smaže naměřenou hodnotu ----------
+// iOS pustí stránku k pohybovému senzoru jen po svolení, o které se smí zeptat až
+// po klepnutí: první klepnutí kamkoli vyvolá dotaz. Jinde (Android) jde hned.
+let shakes = [], lastClear = 0;
+function onMotion(e) {
+  const a = e.acceleration?.x != null ? e.acceleration : null;
+  let m;
+  if (a) m = Math.hypot(a.x, a.y, a.z);
+  else {
+    const g = e.accelerationIncludingGravity;
+    if (!g || g.x == null) return;
+    m = Math.abs(Math.hypot(g.x, g.y, g.z) - 9.81);
+  }
+  const now = performance.now();
+  if (m > 14) {
+    shakes = shakes.filter(t => now - t < 800);
+    if (!shakes.length || now - shakes[shakes.length - 1] > 120) shakes.push(now);
+    if (shakes.length >= 3 && now - lastClear > 1500) {
+      lastClear = now; shakes = [];
+      history = [];
+      guide.classList.remove('ok');
+      show(null);
+      toast('Vymazáno');
+    }
+  }
+}
+function enableShake() {
+  const DME = window.DeviceMotionEvent;
+  if (!DME) return;
+  if (typeof DME.requestPermission === 'function') {
+    const tip = document.createElement('div');
+    tip.className = 'tip';
+    tip.textContent = 'Klepnutím zapneš mazání hodnoty zatřesením.';
+    hintEl.append(tip);
+    let asked = false;
+    const ask = () => {
+      if (asked) return;
+      asked = true;
+      DME.requestPermission()
+        .then(st => { if (st === 'granted') addEventListener('devicemotion', onMotion); tip.remove(); })
+        .catch(() => { asked = false; });
+    };
+    document.addEventListener('touchend', ask, { capture: true });
+    document.addEventListener('click', ask, { capture: true });
+  } else addEventListener('devicemotion', onMotion);
+}
+enableShake();
+
 if ('serviceWorker' in navigator) {
   if (DEBUG) navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => {});
   else navigator.serviceWorker.register('sw.js').catch(() => {});

@@ -45,6 +45,7 @@ html, body {
 .chip .nm { font-size: 13px; font-weight: 600; text-shadow: 0 1px 4px #000, 0 0 2px #000; white-space: nowrap; }
 
 #hint.off { visibility: hidden; }
+#hint .tip { margin-top: 6px; font-weight: 600; opacity: .9; }
 #hint { font-size: 14px; min-height: 2.6em; opacity: .8; text-align: center; text-shadow: 0 1px 4px #000; max-width: 80vw; }
 
 #controls {
