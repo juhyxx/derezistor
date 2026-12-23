@@ -425,5 +425,10 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && caps.torch && localStorage.getItem('torch') !== 'off') setTorch(true);
 });
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+// Offline režim; v ladicím režimu (lokální server se self-signed certifikátem) ne,
+// tam by uložený service worker mohl zablokovat načtení stránky.
+if ('serviceWorker' in navigator) {
+  if (DEBUG) navigator.serviceWorker.getRegistrations().then(rs => rs.forEach(r => r.unregister())).catch(() => {});
+  else navigator.serviceWorker.register('sw.js').catch(() => {});
+}
 startCamera();

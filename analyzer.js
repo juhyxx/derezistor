@@ -403,7 +403,14 @@ function orientationScore(ids, centers, width, widths) {
   });
   if (ids[0] === 'black') s -= 3;
   const tIdx = roles.indexOf('t');
-  if (tIdx >= 0 && (ids[tIdx] === 'gold' || ids[tIdx] === 'silver')) s += 4;
+  // Zlatá/stříbrná tolerance je typická pro 4 pruhy. U přesných 5–6pruhových bývá
+  // hnědá (1 %) nebo červená (2 %); stříbrná je vzácná a šedá (0,05 %) skoro nikdy,
+  // navíc se šedý pruh s odleskem snadno přečte jako stříbrný.
+  if (tIdx >= 0) {
+    const t = ids[tIdx];
+    if (n <= 4) { if (t === 'gold' || t === 'silver') s += 4; }
+    else s += ({ brown: 1, red: 0.5, gold: 0.5, gray: -1 })[t] || 0;
+  }
   // Geometrie konců (změřeno na skutečných rezistorech): pruh tolerance bývá širší (89 %),
   // dál od konce těla (82 %) a oddělený větší mezerou (79 %). Každé vodítko hlasuje.
   if (tIdx > 0 && centers && centers.length === n) {
