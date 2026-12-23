@@ -8,7 +8,13 @@ const work = document.createElement('canvas');
 const wctx = work.getContext('2d', { willReadFrequently: true });
 
 let track = null;
+let caps = {};
 let paused = false;
+let looping = false;
+let zoom = Number(localStorage.getItem('zoom')) || 2;   // požadovaný zoom
+let digital = 1;           // část zoomu dělaná výřezem (když kamera neumí zoom sama)
+let cameras = [];          // zadní kamery k přepínání
+let cameraId = localStorage.getItem('camera') || null;
 let history = [];          // posledních pár výsledků kvůli stabilitě
 let shownKey = null;
 
@@ -18,22 +24,95 @@ async function startCamera() {
     return fail('Tento prohlížeč neumí použít fotoaparát. Otevři aplikaci přes HTTPS v Chrome nebo Safari.');
   }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-    });
-    video.srcObject = stream;
-    await video.play();
-    track = stream.getVideoTracks()[0];
-    const caps = track.getCapabilities?.() || {};
-    if (caps.focusMode?.includes('continuous')) {
-      track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
-    }
-    if (caps.torch) $('torch').hidden = false;
-    requestAnimationFrame(loop);
+    await openStream(cameraId);
   } catch (e) {
-    fail('Nepodařilo se spustit fotoaparát.<br><br>Povol přístup ke kameře v nastavení prohlížeče a stránku obnov.<br><small>' + e.name + '</small>');
+    if (cameraId) {                      // uložená kamera už neexistuje
+      cameraId = null; localStorage.removeItem('camera');
+      try { await openStream(null); } catch (e2) { return failCam(e2); }
+    } else return failCam(e);
   }
+  await listCameras();
+  if (!looping) { looping = true; requestAnimationFrame(loop); }
+}
+
+function failCam(e) {
+  fail('Nepodařilo se spustit fotoaparát.<br><br>Povol přístup ke kameře v nastavení prohlížeče a stránku obnov.<br><small>' + e.name + '</small>');
+}
+
+async function openStream(id) {
+  track?.stop();
+  const size = { width: { ideal: 1920 }, height: { ideal: 1080 } };
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: false,
+    video: id ? { deviceId: { exact: id }, ...size } : { facingMode: { ideal: 'environment' }, ...size },
+  });
+  video.srcObject = stream;
+  await video.play();
+  track = stream.getVideoTracks()[0];
+  caps = track.getCapabilities?.() || {};
+  $('torch').hidden = !caps.torch;
+  torchOn = false; $('torch').classList.remove('on');
+  await applyZoom();
+  setupFocusSlider();
+  focus();
+}
+
+// ruční ostření (jen kde to prohlížeč umí, typicky Chrome na Androidu)
+function setupFocusSlider() {
+  const fd = caps.focusDistance;
+  const ok = fd && fd.max > fd.min && (caps.focusMode || []).includes('manual');
+  $('focusRow').hidden = !ok;
+  if (!ok) return;
+  const sl = $('focus');
+  sl.min = fd.min; sl.max = fd.max; sl.step = fd.step || (fd.max - fd.min) / 100;
+  sl.value = track.getSettings?.().focusDistance ?? fd.min;
+  $('focusAuto').classList.add('on');
+}
+
+// zadní kamery (názvy jsou známé až po povolení přístupu)
+async function listCameras() {
+  const all = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+  const back = all.filter(d => !/front|přední|user|facetime|selfie/i.test(d.label));
+  cameras = back.length ? back : all;
+  $('cam').hidden = cameras.length < 2;
+}
+
+// ---------- zoom a ostření ----------
+async function applyZoom() {
+  let hw = 1;
+  if (caps.zoom) {
+    hw = Math.min(Math.max(zoom, caps.zoom.min || 1), caps.zoom.max);
+    try { await track.applyConstraints({ advanced: [{ zoom: hw }] }); } catch { hw = 1; }
+  }
+  digital = Math.max(1, zoom / hw);
+  const t = digital > 1 ? `scale(${digital})` : '';
+  video.style.transform = still.style.transform = t;
+  $('focus').addEventListener('input', e => {
+  $('focusAuto').classList.remove('on');
+  track?.applyConstraints({ advanced: [{ focusMode: 'manual', focusDistance: Number(e.target.value) }] }).catch(() => {});
+});
+$('focusAuto').addEventListener('click', () => {
+  $('focusAuto').classList.add('on');
+  focus();
+});
+
+document.querySelectorAll('#zoom button').forEach(b => b.classList.toggle('on', Number(b.dataset.z) === zoom));
+}
+
+// doostřit na střed (rámeček); kde to jde, jinak nechat průběžné ostření
+async function focus() {
+  if (!track) return;
+  const modes = caps.focusMode || [];
+  const poi = caps.pointsOfInterest !== undefined ? { pointsOfInterest: [{ x: 0.5, y: 0.5 }] } : {};
+  try {
+    if (modes.includes('single-shot')) {
+      await track.applyConstraints({ advanced: [{ focusMode: 'single-shot', ...poi }] });
+      setTimeout(() => modes.includes('continuous') &&
+        track.applyConstraints({ advanced: [{ focusMode: 'continuous', ...poi }] }).catch(() => {}), 1500);
+    } else if (modes.includes('continuous')) {
+      await track.applyConstraints({ advanced: [{ focusMode: 'continuous', ...poi }] });
+    }
+  } catch {}
 }
 
 function fail(msg) {
@@ -49,11 +128,17 @@ function grabGuide() {
   const W = window.innerWidth, H = window.innerHeight;
   const s = Math.max(W / vw, H / vh);           // object-fit: cover
   const ox = (W - vw * s) / 2, oy = (H - vh * s) / 2;
-  const g = guide.getBoundingClientRect();
-  const inset = 3;                                // nebrat rámeček samotný
+  const r = guide.getBoundingClientRect();
+  // digitální zoom = CSS scale kolem středu obrazovky -> přepočet rámečku zpět
+  const g = {
+    left: W / 2 + (r.left - W / 2) / digital, top: H / 2 + (r.top - H / 2) / digital,
+    width: r.width / digital, height: r.height / digital,
+  };
+  const inset = 3 / digital;                      // nebrat rámeček samotný
   const sx = (g.left + inset - ox) / s, sy = (g.top + inset - oy) / s;
   const sw = (g.width - 2 * inset) / s, sh = (g.height - 2 * inset) / s;
   const outW = Math.min(480, Math.round(sw));
+  if (!(outW >= 16)) return null;                 // video ještě/už nemá obraz
   const outH = Math.max(8, Math.round(outW * sh / sw));
   work.width = outW; work.height = outH;
   wctx.drawImage(video, sx, sy, sw, sh, 0, 0, outW, outH);
@@ -138,7 +223,7 @@ function meaning(c, role) {
 // ---------- ovládání ----------
 // klepnutí kamkoli: zastavit / pokračovat (aby šla hodnota v klidu přečíst)
 document.addEventListener('click', e => {
-  if (e.target.closest('#torch') || !track) return;
+  if (e.target.closest('#controls, #focusRow') || !track) return;
   paused = !paused;
   $('paused').hidden = !paused;
   if (paused) {
@@ -149,8 +234,38 @@ document.addEventListener('click', e => {
   } else {
     still.hidden = true;
     history = [];
+    focus();
   }
 });
+
+document.querySelectorAll('#zoom button').forEach(b => b.addEventListener('click', () => {
+  zoom = Number(b.dataset.z);
+  localStorage.setItem('zoom', zoom);
+  history = [];
+  applyZoom();
+}));
+
+// přepnutí na další zadní kameru (makro / širokoúhlá / tele)
+$('cam').addEventListener('click', async () => {
+  if (cameras.length < 2) return;
+  const cur = track?.getSettings?.().deviceId;
+  const i = cameras.findIndex(c => c.deviceId === cur);
+  const next = cameras[(i + 1) % cameras.length];
+  try {
+    await openStream(next.deviceId);
+    cameraId = next.deviceId;
+    localStorage.setItem('camera', cameraId);
+    history = [];
+    toast(next.label || `Kamera ${(i + 1) % cameras.length + 1}`);
+  } catch { toast('Tuto kameru nelze použít'); }
+});
+
+let toastT;
+function toast(msg) {
+  const el = $('toast');
+  el.textContent = msg; el.hidden = false;
+  clearTimeout(toastT); toastT = setTimeout(() => (el.hidden = true), 2000);
+}
 
 let torchOn = false;
 $('torch').addEventListener('click', async () => {

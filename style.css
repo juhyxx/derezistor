@@ -36,14 +36,39 @@ html, body {
 #hint.off { visibility: hidden; }
 #hint { font-size: 14px; min-height: 2.6em; opacity: .8; text-align: center; text-shadow: 0 1px 4px #000; max-width: 80vw; }
 
-#torch {
-  position: fixed; right: 16px; bottom: calc(20px + env(safe-area-inset-bottom));
-  width: 56px; height: 56px; border-radius: 50%; border: 0; font-size: 26px;
+#controls {
+  position: fixed; left: 0; right: 0; bottom: calc(18px + env(safe-area-inset-bottom));
+  display: flex; align-items: center; justify-content: center; gap: 14px;
+}
+#controls > button {
+  width: 52px; height: 52px; border-radius: 50%; border: 0; font-size: 24px;
   background: rgba(0,0,0,.5); color: #fff;
 }
+#zoom { display: flex; background: rgba(0,0,0,.5); border-radius: 26px; padding: 4px; }
+#zoom button {
+  width: 48px; height: 44px; border-radius: 22px; border: 0; background: transparent;
+  color: #fff; font-size: 16px; font-weight: 700;
+}
+#zoom button.on { background: #fff; color: #000; }
+#focusRow {
+  position: fixed; left: 16px; right: 16px; bottom: calc(82px + env(safe-area-inset-bottom));
+  display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px;
+  background: rgba(0,0,0,.5); border-radius: 24px; font-size: 14px; font-weight: 600;
+}
+#focus { flex: 1; accent-color: #fff; height: 32px; }
+#focusAuto {
+  border: 0; border-radius: 18px; padding: 8px 12px; font-weight: 700; font-size: 14px;
+  background: rgba(255,255,255,.2); color: #fff;
+}
+#focusAuto.on { background: #fff; color: #000; }
+#toast {
+  position: fixed; left: 50%; top: calc(16px + env(safe-area-inset-top)); transform: translateX(-50%);
+  background: rgba(0,0,0,.75); padding: 8px 14px; border-radius: 18px; font-size: 14px; max-width: 90vw;
+}
+#video, #still { transform-origin: 50% 50%; }
 #torch.on { background: #ffd84a; }
 #paused {
-  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(28px + env(safe-area-inset-bottom));
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(140px + env(safe-area-inset-bottom));
   background: rgba(0,0,0,.65); padding: 8px 14px; border-radius: 20px; font-size: 14px;
 }
 #error {

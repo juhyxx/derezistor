@@ -27,10 +27,22 @@
     <div id="guide"><span class="tick l"></span><span class="tick r"></span></div>
 
     <div id="colors"></div>
-    <div id="hint">Namiř na rezistor tak, aby jeho tělo vyplnilo rámeček</div>
+    <div id="hint">Drž telefon asi 15–20 cm od rezistoru a zoomem ho zvětši, aby tělo vyplnilo rámeček</div>
   </div>
 
-  <button id="torch" hidden aria-label="Svítilna">💡</button>
+  <div id="controls">
+    <button id="cam" hidden aria-label="Přepnout fotoaparát">🔄</button>
+    <div id="zoom">
+      <button data-z="1">1×</button><button data-z="2">2×</button><button data-z="3">3×</button>
+    </div>
+    <button id="torch" hidden aria-label="Svítilna">💡</button>
+  </div>
+  <div id="focusRow" hidden>
+    <span>Ostření</span>
+    <input id="focus" type="range" aria-label="Ruční ostření">
+    <button id="focusAuto">Auto</button>
+  </div>
+  <div id="toast" hidden></div>
   <div id="paused" hidden>Zastaveno, klepni pro pokračování</div>
 
   <div id="error" hidden></div>
