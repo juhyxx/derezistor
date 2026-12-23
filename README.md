@@ -4,7 +4,7 @@ PWA aplikace, která přes fotoaparát mobilu čte barevný kód rezistoru a rov
 
 **Použití:** otevři stránku v mobilu, povol kameru a namiř ji na rezistor tak, aby jeho tělo vyplnilo rámeček. Nahoře se objeví hodnota a tolerance, pod rámečkem rozpoznané barvy i s tím, co která znamená. Přečtená hodnota zůstane na obrazovce, dokud se nepřečte jiná. Rezistor může být v rámečku i mimo střed a nakloněný. Přes „Přidat na plochu“ se dá nainstalovat jako aplikace a funguje i offline.
 
-Umí rezistory se 4 až 6 pruhy s béžovým i modrým tělem. Orientaci (odkud se čte) pozná sama. Nejlépe funguje se svítilnou a se zoomem 2–3×.
+Umí rezistory se 4 až 6 pruhy s béžovým i modrým tělem. Orientaci (odkud se čte) pozná sama. Svítilna se zapne sama a zoom je napevno 3×; telefon drž asi 25 cm od rezistoru. Proužek v rámečku ukazuje ostrost obrazu (zelený = ostré).
 
 ## Vývoj
 

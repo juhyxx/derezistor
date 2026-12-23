@@ -25,6 +25,14 @@ html, body {
   box-shadow: 0 0 0 100vmax rgba(0,0,0,.35);
 }
 #guide.ok { border-color: #3ddc84; }
+#sharp {
+  position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
+  width: 34%; height: 8px; border-radius: 4px; background: rgba(0,0,0,.45);
+  box-shadow: 0 0 0 1.5px rgba(255,255,255,.7); overflow: hidden; transition: opacity .4s;
+}
+#sharp i { display: block; height: 100%; width: 8%; border-radius: 4px; transition: width .3s, background-color .3s; }
+#sharp.idle { opacity: .35; }
+#sharp.idle i { background: #888 !important; }
 #guide .tick { position: absolute; top: 50%; width: 14px; height: 2px; background: rgba(255,255,255,.9); }
 #guide .tick.l { left: 0; } #guide .tick.r { right: 0; }
 
@@ -52,12 +60,6 @@ html, body {
   width: 52px; height: 52px; border-radius: 50%; border: 0; font-size: 24px;
   background: rgba(0,0,0,.5); color: #fff;
 }
-#zoom { display: flex; background: rgba(0,0,0,.5); border-radius: 26px; padding: 4px; }
-#zoom button {
-  width: 48px; height: 44px; border-radius: 22px; border: 0; background: transparent;
-  color: #fff; font-size: 16px; font-weight: 700;
-}
-#zoom button.on { background: #fff; color: #000; }
 #focusRow {
   position: fixed; left: 16px; right: 16px; bottom: calc(112px + env(safe-area-inset-bottom));
   display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px;

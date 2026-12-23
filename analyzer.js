@@ -484,3 +484,23 @@ export function formatOhms(v) {
 export function formatTol(t) {
   return `±${t.toLocaleString('cs-CZ')} %`;
 }
+
+// Ostrost: průměrná šířka přechodu tělo → pruh v profilu (v pixelech výřezu, menší =
+// ostřejší). Ostrý obraz má přechod na pár pixelů, rozmazaný se rozteče do šířky.
+// Vrací null, když nejsou pruhy, na kterých by se dalo měřit.
+export function edgeWidth(res) {
+  if (!res || !res.bands || res.bands.length < 2 || !res.dist) return null;
+  const d = res.dist, ws = [];
+  for (const b of res.bands) {
+    if (!(b.strength > 0)) continue;
+    for (const [e, dir] of [[b.x0, 1], [b.x1, -1]]) {
+      let slope = 0;
+      for (let x = Math.max(1, e - 4); x <= Math.min(d.length - 2, e + 4); x++)
+        slope = Math.max(slope, dir * (d[x + 1] - d[x - 1]) / 2);
+      if (slope > 0) ws.push(Math.min(20, b.strength / slope));
+    }
+  }
+  if (ws.length < 3) return null;
+  ws.sort((p, q) => p - q);
+  return ws[Math.floor(ws.length / 2)];
+}

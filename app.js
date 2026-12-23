@@ -1,4 +1,4 @@
-import { analyze, orient, decode, formatOhms, formatTol, layout, COLOR } from './analyzer.js';
+import { analyze, orient, decode, formatOhms, formatTol, layout, COLOR, edgeWidth, classify, rgbToLab } from './analyzer.js';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), guide = $('guide');
@@ -10,7 +10,7 @@ const wctx = work.getContext('2d', { willReadFrequently: true });
 let track = null;
 let caps = {};
 let looping = false;
-let zoom = Number(localStorage.getItem('zoom')) || 2;   // požadovaný zoom
+const zoom = 3;            // napevno 3× (vůči hlavnímu objektivu): rezistor je velký i z dálky, kde iPhone zaostří
 let digital = 1;           // část zoomu dělaná výřezem (když kamera neumí zoom sama)
 let cameras = [];          // zadní kamery k přepínání
 let cameraId = localStorage.getItem('camera') || null;
@@ -119,7 +119,6 @@ async function applyZoom() {
   digital = Math.max(1, want / hw);
   const t = digital > 1 ? `scale(${digital})` : '';
   video.style.transform = t;
-  document.querySelectorAll('#zoom button').forEach(b => b.classList.toggle('on', Number(b.dataset.z) === zoom));
 }
 
 // doostřit na střed (rámeček); kde to jde, jinak nechat průběžné ostření
@@ -273,13 +272,50 @@ function loop(t) {
   history.push(r.result);
   if (history.length > 7) history.shift();
   render();
+  updateSharp(r, t);
+  if (DEBUG) window.__last = r;
   debugSend(r);
+}
+
+// Ukazatel ostrosti: proužek v rámečku, červený (rozmazané) → zelený (ostré).
+// Měří se šířka přechodů na okrajích pruhů ve výřezu těla; mění se plynule.
+let sharpVal = 0, sharpT = -1e9;
+const sharpEl = $('sharp'), sharpBar = sharpEl.firstElementChild;
+function updateSharp(r, t) {
+  const res = r.res, body = res.bodyHi - res.bodyLo + 1;
+  // tělo, které nevyplňuje celý výřez (jinak je to spíš pozadí než rezistor)
+  const hasBody = body > 0 && body < r.img.width * 0.9;
+  let target = null;
+  if (hasBody) {
+    const w = edgeWidth(res);
+    // přepočet na výřez, kde tělo měří ~185 px (2. fáze), kde se prahy měřily:
+    // 4 px a méně = ostré, 9 px a víc = rozmazané. Tělo bez rozeznatelných pruhů = rozmazané.
+    target = w == null ? 0 : Math.min(1, Math.max(0, (9 - w * 185 / body) / 5));
+  }
+  if (target != null) {
+    sharpVal += (target - sharpVal) * 0.35;
+    sharpT = t;
+  }
+  const live = t - sharpT < 1200;           // bez měření (rezistor mimo rámeček) zešedne
+  sharpEl.classList.toggle('idle', !live);
+  sharpBar.style.width = `${Math.round(8 + 92 * sharpVal)}%`;
+  sharpBar.style.background = `hsl(${Math.round(120 * sharpVal)}, 85%, 50%)`;
 }
 
 // z nalezených pruhů hodnota, nebo null když čtení nedává smysl
 function interpret(res) {
   const n = res.bands.length;
   if (!res.ok || n < 3 || n > 6) return null;
+  // Rozmazaný obraz: „pruhy“ bývají jen odstíny těla a odlesky (modrá, šedá, stříbrná
+  // na modrém těle). Když se barvou podobá tělu víc pruhů, čtení se zahodí.
+  if (res.bodyRgb) {
+    const bodyId = classify(res.bodyRgb).id, bl = rgbToLab(res.bodyRgb);
+    const like = res.bands.filter(b => {
+      const l = rgbToLab(b.raw || b.rgb);
+      return b.id === bodyId || Math.hypot(l[0] - bl[0], l[1] - bl[1], l[2] - bl[2]) < 15;
+    }).length;
+    if (like >= 2) return null;
+  }
   const bodyLen = res.bodyHi - res.bodyLo + 1;          // středy pruhů jsou od začátku těla
   const widths = res.bands.map(b => b.x1 - b.x0 + 1);
   const o = orient(res.bands.map(b => b.id), res.bands.map(b => b.center), bodyLen, widths);
@@ -379,13 +415,6 @@ $('focusAuto').addEventListener('click', () => {
   $('focusAuto').classList.add('on');
   focus();
 });
-
-document.querySelectorAll('#zoom button').forEach(b => b.addEventListener('click', () => {
-  zoom = Number(b.dataset.z);
-  localStorage.setItem('zoom', zoom);
-  history = [];
-  applyZoom();
-}));
 
 // přepnutí na další zadní kameru (makro / širokoúhlá / tele)
 $('cam').addEventListener('click', async () => {
