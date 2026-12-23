@@ -1,5 +1,5 @@
 // Offline cache aplikace. Při změně souborů zvyš verzi.
-const CACHE = 'rezistor-v11';
+const CACHE = 'rezistor-v12';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'analyzer.js', 'manifest.webmanifest',
   'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 
