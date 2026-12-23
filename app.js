@@ -194,33 +194,6 @@ function readGuide() {
   return { ...best, ang: ANGLES[best.i], cx, cy, L, Hh };
 }
 
-// v obraze vyznačí, co se právě rozeznalo: tělo a nad ním pruhy v rozeznané barvě
-function drawLive(t) {
-  const c = $('mark'), dpr = window.devicePixelRatio || 1;
-  const W = innerWidth, H = innerHeight;
-  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) {
-    c.width = Math.round(W * dpr); c.height = Math.round(H * dpr);
-  }
-  const g = c.getContext('2d');
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g.clearRect(0, 0, W, H);
-  if (!t || !t.res.bodyHi) return;
-  const toX = x => (x / LIVE_W - 0.5) * t.L;
-  const yc = (t.res.strip - 0.5) * t.Hh, h = t.Hh * 0.12;   // pás, kde rezistor leží
-  g.translate(t.cx, t.cy);
-  g.rotate(t.ang);
-  g.lineWidth = 2;
-  g.strokeStyle = t.result ? '#3ddc84' : 'rgba(255,255,255,.6)';
-  g.strokeRect(toX(t.res.bodyLo), yc - h, toX(t.res.bodyHi) - toX(t.res.bodyLo), 2 * h);
-  for (const b of t.res.bands) {
-    const x0 = toX(b.x0), w = Math.max(4, toX(b.x1 + 1) - x0);
-    g.fillStyle = COLOR[b.id].css;
-    g.fillRect(x0, yc - h - 16, w, 12);
-    g.lineWidth = 1.5; g.strokeStyle = '#fff';
-    g.strokeRect(x0, yc - h - 16, w, 12);
-  }
-}
-
 // ---------- smyčka ----------
 let lastRun = 0;
 function loop(t) {
@@ -229,7 +202,6 @@ function loop(t) {
   lastRun = t;
   const r = readGuide();
   if (!r) return;
-  drawLive(r);
   history.push(r.result);
   if (history.length > 7) history.shift();
   render();

@@ -71,7 +71,6 @@ html, body {
   background: rgba(0,0,0,.75); padding: 8px 14px; border-radius: 18px; font-size: 14px; max-width: 90vw;
 }
 #video { transform-origin: 50% 50%; }
-#mark { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #torch.on { background: #ffd84a; }
 #error {
   position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center;
