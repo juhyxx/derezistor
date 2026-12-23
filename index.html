@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#000000">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Rezistor">
+  <title>Rezistor</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-180.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="still" hidden></canvas>
+
+  <div id="overlay">
+    <div id="readout">
+      <div id="value">…</div>
+      <div id="tol"></div>
+    </div>
+
+    <div id="guide"><span class="tick l"></span><span class="tick r"></span></div>
+
+    <div id="colors"></div>
+    <div id="hint">Namiř na rezistor tak, aby jeho tělo vyplnilo rámeček</div>
+  </div>
+
+  <button id="torch" hidden aria-label="Svítilna">💡</button>
+  <div id="paused" hidden>Zastaveno, klepni pro pokračování</div>
+
+  <div id="error" hidden></div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>
