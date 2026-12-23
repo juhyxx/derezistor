@@ -32,7 +32,30 @@ async function startCamera() {
     } else return failCam(e);
   }
   await listCameras();
+  if (!cameraId && isIOS) await preferMacroCamera();
+  showCamLabel();
   if (!looping) { looping = true; requestAnimationFrame(loop); }
+}
+
+// na iPhonu přepnout na „Trojitý“ (nebo „Duální širokoúhlý“) fotoaparát, který zblízka
+// sám přejde na makro; jen když umí zoom, jinak by obraz byl ultraširokoúhlý
+async function preferMacroCamera() {
+  const virt = cameras.filter(c => VIRTUAL_WIDE.test(c.label));
+  const pref = virt.find(c => /triple|trojit/i.test(c.label)) || virt[0];
+  const cur = track?.getSettings?.().deviceId;
+  if (!pref || pref.deviceId === cur) return;
+  try {
+    await openStream(pref.deviceId);
+    if (!caps.zoom) await openStream(cur);
+  } catch {
+    try { await openStream(cur); } catch {}
+  }
+}
+
+function showCamLabel() {
+  const el = $('camLabel');
+  el.textContent = track?.label || '';
+  el.hidden = cameras.length < 2 || !track?.label;
 }
 
 function failCam(e) {
@@ -78,25 +101,24 @@ async function listCameras() {
 }
 
 // ---------- zoom a ostření ----------
+// iPhone: virtuální kamery „Trojitý“ / „Duální širokoúhlý“ se zblízka samy přepnou na makro.
+// Jejich zoom 1 je ultraširokoúhlý objektiv, hlavní objektiv odpovídá zoomu 2.
+const VIRTUAL_WIDE = /triple|trojit|dual.?wide|(duáln|dvojit)\S*\s+\S*širok/i;
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+  (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const lensFactor = () => (VIRTUAL_WIDE.test(track?.label || '') ? 2 : 1);
+
 async function applyZoom() {
+  const want = zoom * lensFactor();
   let hw = 1;
   if (caps.zoom) {
-    hw = Math.min(Math.max(zoom, caps.zoom.min || 1), caps.zoom.max);
+    hw = Math.min(Math.max(want, caps.zoom.min || 1), caps.zoom.max);
     try { await track.applyConstraints({ advanced: [{ zoom: hw }] }); } catch { hw = 1; }
   }
-  digital = Math.max(1, zoom / hw);
+  digital = Math.max(1, want / hw);
   const t = digital > 1 ? `scale(${digital})` : '';
   video.style.transform = still.style.transform = t;
-  $('focus').addEventListener('input', e => {
-  $('focusAuto').classList.remove('on');
-  track?.applyConstraints({ advanced: [{ focusMode: 'manual', focusDistance: Number(e.target.value) }] }).catch(() => {});
-});
-$('focusAuto').addEventListener('click', () => {
-  $('focusAuto').classList.add('on');
-  focus();
-});
-
-document.querySelectorAll('#zoom button').forEach(b => b.classList.toggle('on', Number(b.dataset.z) === zoom));
+  document.querySelectorAll('#zoom button').forEach(b => b.classList.toggle('on', Number(b.dataset.z) === zoom));
 }
 
 // doostřit na střed (rámeček); kde to jde, jinak nechat průběžné ostření
@@ -238,6 +260,15 @@ document.addEventListener('click', e => {
   }
 });
 
+$('focus').addEventListener('input', e => {
+  $('focusAuto').classList.remove('on');
+  track?.applyConstraints({ advanced: [{ focusMode: 'manual', focusDistance: Number(e.target.value) }] }).catch(() => {});
+});
+$('focusAuto').addEventListener('click', () => {
+  $('focusAuto').classList.add('on');
+  focus();
+});
+
 document.querySelectorAll('#zoom button').forEach(b => b.addEventListener('click', () => {
   zoom = Number(b.dataset.z);
   localStorage.setItem('zoom', zoom);
@@ -256,7 +287,7 @@ $('cam').addEventListener('click', async () => {
     cameraId = next.deviceId;
     localStorage.setItem('camera', cameraId);
     history = [];
-    toast(next.label || `Kamera ${(i + 1) % cameras.length + 1}`);
+    showCamLabel();
   } catch { toast('Tuto kameru nelze použít'); }
 });
 

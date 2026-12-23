@@ -38,9 +38,14 @@ html, body {
 
 #controls {
   position: fixed; left: 0; right: 0; bottom: calc(18px + env(safe-area-inset-bottom));
-  display: flex; align-items: center; justify-content: center; gap: 14px;
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
 }
-#controls > button {
+#controls .row { display: flex; align-items: center; justify-content: center; gap: 14px; }
+#camLabel {
+  font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 12px;
+  background: rgba(0,0,0,.5); max-width: 90vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#controls .row > button {
   width: 52px; height: 52px; border-radius: 50%; border: 0; font-size: 24px;
   background: rgba(0,0,0,.5); color: #fff;
 }
@@ -51,7 +56,7 @@ html, body {
 }
 #zoom button.on { background: #fff; color: #000; }
 #focusRow {
-  position: fixed; left: 16px; right: 16px; bottom: calc(82px + env(safe-area-inset-bottom));
+  position: fixed; left: 16px; right: 16px; bottom: calc(112px + env(safe-area-inset-bottom));
   display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px;
   background: rgba(0,0,0,.5); border-radius: 24px; font-size: 14px; font-weight: 600;
 }
@@ -68,7 +73,7 @@ html, body {
 #video, #still { transform-origin: 50% 50%; }
 #torch.on { background: #ffd84a; }
 #paused {
-  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(140px + env(safe-area-inset-bottom));
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(170px + env(safe-area-inset-bottom));
   background: rgba(0,0,0,.65); padding: 8px 14px; border-radius: 20px; font-size: 14px;
 }
 #error {
