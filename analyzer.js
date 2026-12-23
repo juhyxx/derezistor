@@ -45,7 +45,7 @@ const dE = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 // Každá barva má i tmavší/světlejší variantu, jak ji typicky zachytí fotoaparát.
 const REFS = {
   black: [[22, 22, 22]],
-  brown: [[100, 55, 30], [70, 40, 25], [120, 70, 45]],
+  brown: [[100, 55, 30], [120, 70, 45], [120, 50, 25]],
   red: [[190, 35, 35], [130, 20, 35], [160, 25, 45]],
   orange: [[230, 115, 30], [200, 90, 30]],
   yellow: [[230, 205, 45], [190, 170, 40]],
@@ -213,18 +213,33 @@ function clusters(lab, w) {
 // svého rozsahu). Pozadí po stranách má rozsah přes celou šířku, ale díru uprostřed.
 function pickBody(cl, lab, w) {
   let best = null;
+  const minG = Math.max(2, Math.round(w * 0.01));
   for (const c of cl) {
     const m = c.members;
     const lo = m[Math.floor(m.length * 0.03)], hi = m[Math.min(m.length - 1, Math.floor(m.length * 0.97))];
     const span = hi - lo + 1;
-    if (span < w * 0.25) continue;
-    const inSpan = m.filter(x => x >= lo && x <= hi).length;
+    if (span < w * 0.12) continue;
+    // mezery uvnitř rozsahu: tělo má několik úzkých (pruhy), pozadí jednu velkou (rezistor)
+    const isM = new Uint8Array(w);
+    for (const x of m) isM[x] = 1;
+    let inSpan = 0, gaps = 0, bigGap = false, run = 0;
+    for (let x = lo; x <= hi; x++) {
+      if (isM[x]) {
+        inSpan++;
+        if (run) {
+          if (run >= minG && run <= span * 0.25) gaps++;
+          if (run > span * 0.3) bigGap = true;
+          run = 0;
+        }
+      } else run++;
+    }
     const coverage = inSpan / span;
+    const structure = 0.4 + 0.6 * Math.min(gaps, 4) / 4;
     const dark = lab[c.seed][0] < 25 ? 0.5 : 1;          // tělo rezistoru nebývá skoro černé
     // dotýká se obou okrajů rámečku -> spíš pozadí (tělo ho vyplní celé jen výjimečně
     // a pak to platí pro všechny pásy stejně)
     const edges = lo < w * 0.03 && hi > w * 0.97 ? 0.6 : 1;
-    const score = coverage * Math.sqrt(span / w) * dark * edges;
+    const score = coverage * structure * Math.pow(span / w, 0.25) * dark * edges * (bigGap ? 0.4 : 1);
     if (!best || score > best.score) best = { ...c, lo, hi, coverage, score };
   }
   return best;
@@ -291,6 +306,7 @@ function analyzeStrip(img, stripFrom, stripTo) {
     const keep = new Set([...bands].sort((p, q) => q.strength - p.strength).slice(0, 6));
     bands = bands.filter(b => keep.has(b));
   }
+  refineBands(bands);
 
   const plausible = bands.length >= 3 && bands.length <= 6;
   return {
@@ -300,6 +316,37 @@ function analyzeStrip(img, stripFrom, stripTo) {
     // skóre pásu: jak dobře je vidět tělo + jak výrazné jsou pruhy
     score: body.score + (plausible ? 0.15 + Math.min(60, bands.reduce((t, b) => t + b.strength, 0) / bands.length) / 60 : 0),
   };
+}
+
+// Doladění barev v rámci jednoho rezistoru (podle měření na iPhonu se svítilnou):
+// absolutní barva hnědé a červené se mezi rezistory a osvětlením překrývá, ale na
+// stejném rezistoru je červená vždy „červenější“ (sytější, světlejší, odstín víc do
+// purpurova) než hnědá.
+export function _refine(bands) { return refineBands(bands); }
+function refineBands(bands) {
+  const info = bands.map(b => {
+    const [L, a, bb] = rgbToLab(b.rgb);
+    return { L, C: Math.hypot(a, bb), h: Math.atan2(bb, a) * 180 / Math.PI };
+  });
+  // černá: velmi tmavá, nebo tmavá a skoro bez barvy
+  const isBlack = info.map(({ L, C }) => L < 15 || (L < 32 && C < 14));
+  bands.forEach((b, i) => { if (isBlack[i]) b.id = 'black'; });
+  // teplé tmavší pruhy (kandidáti na hnědou / červenou), i když vyšly jako černá
+  const warm = bands.map((_, i) => i).filter(i => {
+    const { L, C, h } = info[i];
+    return !isBlack[i] && C >= 14 && L < 50 && h > -30 && h < 55 &&
+      ['red', 'brown', 'violet', 'orange', 'black'].includes(bands[i].id);
+  });
+  if (!warm.length) return;
+  const redness = i => info[i].C - 0.8 * info[i].h + info[i].L;
+  const sorted = warm.map(i => [redness(i), i]).sort((p, q) => p[0] - q[0]);
+  let gap = 0, at = -1;
+  for (let k = 0; k + 1 < sorted.length; k++) {
+    const d = sorted[k + 1][0] - sorted[k][0];
+    if (d > gap) { gap = d; at = k; }
+  }
+  if (gap > 15) sorted.forEach(([, i], k) => (bands[i].id = k <= at ? 'brown' : 'red'));
+  else sorted.forEach(([v, i]) => (bands[i].id = v > 60 ? 'red' : 'brown'));
 }
 
 // ---------- dekódování ----------
@@ -344,7 +391,7 @@ export function decode(ids) {
   return { ohms, tol, tc, mant, series, errors };
 }
 
-function orientationScore(ids, centers, width) {
+function orientationScore(ids, centers, width, widths) {
   const n = ids.length;
   const roles = layout(n);
   let s = 0;
@@ -357,18 +404,18 @@ function orientationScore(ids, centers, width) {
   if (ids[0] === 'black') s -= 3;
   const tIdx = roles.indexOf('t');
   if (tIdx >= 0 && (ids[tIdx] === 'gold' || ids[tIdx] === 'silver')) s += 4;
-  // tolerance bývá oddělená větší mezerou
+  // Geometrie konců (změřeno na skutečných rezistorech): pruh tolerance bývá širší (89 %),
+  // dál od konce těla (82 %) a oddělený větší mezerou (79 %). Každé vodítko hlasuje.
   if (tIdx > 0 && centers && centers.length === n) {
-    const gaps = centers.slice(1).map((c, i) => c - centers[i]);
-    const g = gaps[tIdx - 1];
-    const others = gaps.filter((_, i) => i !== tIdx - 1).sort((a, b) => a - b);
-    const med = others[Math.floor(others.length / 2)] || g;
-    if (g > med * 1.3) s += 2;
-    // první pruh blíž ke kraji než poslední
-    if (width) {
-      const leftMargin = centers[0], rightMargin = width - centers[n - 1];
-      if (leftMargin < rightMargin * 0.8) s += 1;
-    }
+    const vote = (tolSide, firstSide) => {
+      if (!(tolSide > 0 && firstSide > 0)) return 0;
+      const r = tolSide / firstSide;
+      return r > 1.05 ? 1 : r < 1 / 1.05 ? -1 : 0;
+    };
+    const last = n - 1;
+    s += 1.5 * vote(centers[tIdx] - centers[tIdx - 1], centers[1] - centers[0]);
+    if (width) s += 1.5 * vote(width - centers[last], centers[0]);
+    if (widths && widths.length === n) s += 1.5 * vote(widths[last], widths[0]);
   }
   const d = decode(ids);
   if (d && d.series) s += 2;
@@ -376,12 +423,20 @@ function orientationScore(ids, centers, width) {
 }
 
 // vrací pořadí čtení (zleva doprava nebo obráceně)
-export function orient(ids, centers, width) {
-  const rev = [...ids].reverse();
+// stříbrná nemůže být číslice: na místě číslice je to šedá (vypadají skoro stejně)
+function fixRoles(ids) {
+  const roles = layout(ids.length);
+  return ids.map((id, i) => (roles[i] === 'd' && id === 'silver' ? 'gray' : id));
+}
+
+export function orient(ids, centers, width, widths) {
+  const fwd = fixRoles(ids);
+  const rev = fixRoles([...ids].reverse());
   const revC = centers ? centers.map(c => width - c).reverse() : null;
-  const a = orientationScore(ids, centers, width);
-  const b = orientationScore(rev, revC, width);
-  return b > a ? { ids: rev, reversed: true } : { ids: [...ids], reversed: false };
+  const revW = widths ? [...widths].reverse() : null;
+  const a = orientationScore(fwd, centers, width, widths);
+  const b = orientationScore(rev, revC, width, revW);
+  return b > a ? { ids: rev, reversed: true } : { ids: fwd, reversed: false };
 }
 
 export function formatOhms(v) {

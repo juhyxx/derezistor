@@ -182,16 +182,70 @@ function readGuide() {
   const c = viewToSource(cx, cy);
   const outH = Math.round(LIVE_W * Hh / L);
   const tryAng = i => {
-    const res = analyze(cropRotated(video, c.x, c.y, L / c.k, ANGLES[i], LIVE_W, outH));
+    const img = cropRotated(video, c.x, c.y, L / c.k, ANGLES[i], LIVE_W, outH);
+    const res = analyze(img);
     const result = interpret(res);
-    return { i, res, result, score: res.score + (result ? 1 : 0) };
+    return { i, img, res, result, score: res.score + (result ? 1 : 0) };
   };
   const cands = [tryAng(bestAngle)];
   const others = ANGLES.map((_, i) => i).filter(i => i !== bestAngle);
   for (let k = 0; k < 2; k++) cands.push(tryAng(others[explore++ % others.length]));
   const best = cands.sort((a, b) => b.score - a.score)[0];
   bestAngle = best.i;
-  return { ...best, ang: ANGLES[best.i], cx, cy, L, Hh };
+  const ang = ANGLES[best.i];
+
+  // 2. fáze: tělo bývá jen část rámečku a v hrubém výřezu má pruh pár pixelů.
+  // Vyřízne se znovu jen tělo (s okrajem) v plném rozlišení kamery a čte se z něj.
+  let final = best;
+  const res = best.res;
+  if (res.bodyHi && res.bodyHi - res.bodyLo < LIVE_W * 0.9) {
+    const k = L / c.k / LIVE_W;                         // px snímku na px výřezu
+    const bx = ((res.bodyLo + res.bodyHi) / 2 - LIVE_W / 2) * k;
+    const by = (res.strip * outH - outH / 2) * k;
+    const fx = c.x + bx * Math.cos(ang) - by * Math.sin(ang);
+    const fy = c.y + bx * Math.sin(ang) + by * Math.cos(ang);
+    const len = (res.bodyHi - res.bodyLo + 1) * k * 1.3;
+    const img = cropRotated(video, fx, fy, len, ang, LIVE_W, Math.round(LIVE_W / 2.4));
+    const fres = analyze(img);
+    const fine = { i: best.i, img, res: fres, result: interpret(fres), score: fres.score, fine: true };
+    if (fine.result || !best.result) final = fine;
+  }
+  return { ...final, ang, cx, cy, L, Hh, srcLen: L / c.k };
+}
+
+// ---------- ladicí režim (?debug=1) ----------
+// Každou sekundu pošle na server (POST /log), co aplikace vidí; každé třetí odeslání
+// i výřez rámečku. Slouží jen pro test s lokálním vývojovým serverem.
+const DEBUG = new URLSearchParams(location.search).has('debug');
+let dbgLast = 0, dbgN = 0;
+const dbgCanvas = DEBUG ? document.createElement('canvas') : null;
+function debugSend(r) {
+  if (!DEBUG || performance.now() - dbgLast < 1000) return;
+  dbgLast = performance.now();
+  const res = r.res, rnd = a => a && a.map(Math.round);
+  const p = {
+    t: new Date().toISOString().slice(11, 19), cam: track?.label, zoom, digital, torch: torchOn,
+    video: `${video.videoWidth}x${video.videoHeight}`, srcLen: Math.round(r.srcLen),
+    ang: Math.round(r.ang * 180 / Math.PI), score: +r.score.toFixed(2), fine: !!r.fine,
+    body: rnd(res.bodyRgb), span: [res.bodyLo, res.bodyHi], strip: res.strip,
+    thr: res.threshold && +res.threshold.toFixed(1),
+    bands: res.bands.map(b => ({ x: [b.x0, b.x1], rgb: rnd(b.rgb), id: b.id, alts: b.alts })),
+    reading: r.result ? r.result.ids.join('-') : null,
+    value: r.result ? formatOhms(r.result.d.ohms) : null,
+    shown: valueEl.textContent + ' ' + tolEl.textContent, stable: guide.classList.contains('ok'),
+  };
+  if (dbgN++ % 3 === 0) {
+    dbgCanvas.width = r.img.width; dbgCanvas.height = r.img.height;
+    dbgCanvas.getContext('2d').putImageData(r.img, 0, 0);
+    p.img = dbgCanvas.toDataURL('image/png');
+  }
+  fetch('log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(p) }).catch(() => {});
+}
+if (DEBUG) {
+  const tag = document.createElement('div');
+  tag.textContent = 'DEBUG';
+  tag.style.cssText = 'position:fixed;top:calc(8px + env(safe-area-inset-top));left:8px;background:#d00;color:#fff;font:700 11px system-ui;padding:3px 6px;border-radius:6px;z-index:9';
+  document.body.appendChild(tag);
 }
 
 // ---------- smyčka ----------
@@ -205,16 +259,22 @@ function loop(t) {
   history.push(r.result);
   if (history.length > 7) history.shift();
   render();
+  debugSend(r);
 }
 
 // z nalezených pruhů hodnota, nebo null když čtení nedává smysl
 function interpret(res) {
   const n = res.bands.length;
   if (!res.ok || n < 3 || n > 6) return null;
-  const o = orient(res.bands.map(b => b.id), res.bands.map(b => b.center), res.width);
+  const o = orient(res.bands.map(b => b.id), res.bands.map(b => b.center), res.width, res.bands.map(b => b.x1 - b.x0 + 1));
   const d = decode(o.ids);
   // běžné rezistory: 0,1 Ω až 100 MΩ; mimo to je skoro jistě chybné čtení
   if (!d || d.errors.length || d.ohms < 0.1 || d.ohms > 100e6) return null;
+  // skutečné rezistory mají hodnotu z řady E24 / E96; jiná je skoro jistě chyba čtení
+  if (!d.series) return null;
+  // 3 pruhy a 4 pruhy bez zlaté/stříbrné tolerance bývají neúplné čtení (chybí pruh)
+  if (n === 3) return null;
+  if (n === 4 && !['gold', 'silver'].includes(o.ids[3])) return null;
   return { key: o.ids.join(','), ids: o.ids, d };
 }
 
