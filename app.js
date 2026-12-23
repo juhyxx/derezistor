@@ -236,6 +236,17 @@ function debugSend(r) {
     value: r.result ? formatOhms(r.result.d.ohms) : null,
     shown: valueEl.textContent + ' ' + tolEl.textContent, stable: guide.classList.contains('ok'),
   };
+  if (dbgN % 5 === 0) p.diag = {
+    ua: navigator.userAgent,
+    inverted: matchMedia('(inverted-colors: inverted)').matches,
+    dark: matchMedia('(prefers-color-scheme: dark)').matches,
+    contrast: matchMedia('(prefers-contrast: more)').matches,
+    chips: [...colorsEl.querySelectorAll('.chip')].map(c => c.querySelector('.nm').textContent + '=' +
+      getComputedStyle(c.querySelector('.sw')).backgroundColor),
+    filter: getComputedStyle(document.documentElement).filter + ' ' + getComputedStyle(document.body).filter,
+    htmlAttrs: [...document.documentElement.attributes].map(a => a.name + '=' + a.value.slice(0, 40)),
+    styles: [...document.querySelectorAll('style,link[rel=stylesheet]')].map(e => e.id || e.className || e.href || 'style').slice(0, 10),
+  };
   if (dbgN++ % 3 === 0) {
     dbgCanvas.width = r.img.width; dbgCanvas.height = r.img.height;
     dbgCanvas.getContext('2d').putImageData(r.img, 0, 0);
@@ -312,29 +323,41 @@ function show(r) {
   valueEl.textContent = formatOhms(r.d.ohms);
   tolEl.textContent = formatTol(r.d.tol) + (r.d.tc ? ` · ${r.d.tc} ppm/K` : '');
   const roles = layout(r.ids.length);
-  colorsEl.innerHTML = drawResistor(r) + '<div class="labels">' + r.ids.map((id, i) => {
+  colorsEl.innerHTML = '<div class="labels">' + r.ids.map((id, i) => {
     const c = COLOR[id];
     return `<div class="chip"><div class="sw" style="background:${c.css}"></div>` +
       `<div class="nm">${c.name}</div><div class="mn">${meaning(c, roles[i])}</div></div>`;
   }).join('') + '</div>';
+  colorsEl.prepend(drawResistor(r));
 }
 
-// rezistor nakreslený s přečtenými pruhy tam, kde je aplikace na těle našla
-// (jednoduché plné tvary: přechody a průhlednost iOS vykresluje jinak)
+// Rezistor nakreslený s přečtenými pruhy tam, kde je aplikace na těle našla.
+// Kreslí se do canvasu: tmavé režimy prohlížeče přebarvují barvy v SVG a textu
+// (černá pak vyjde bílá), ale do pixelů canvasu nezasahují.
 function drawResistor(r) {
-  const W = 300, H = 60, bx = 40, bw = 220, by = 8, bh = 44;
-  const bands = r.ids.map((id, i) => {
-    const g = r.geo?.[i] || { x: (i + 0.7) / (r.ids.length + 0.6), w: 0.07 };
-    const w = Math.max(9, Math.min(24, g.w * bw));
-    const x = bx + Math.max(0.08, Math.min(0.92, g.x)) * bw - w / 2;
-    return `<rect x="${x.toFixed(1)}" y="${by}" width="${w.toFixed(1)}" height="${bh}" fill="${COLOR[id].css}"/>`;
-  }).join('');
-  return `<svg class="res" viewBox="0 0 ${W} ${H}" aria-hidden="true">
-    <rect x="2" y="27" width="${W - 4}" height="6" rx="3" fill="#c9ccd1"/>
-    <rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="6" fill="#2f74d0"/>
-    ${bands}
-    <rect x="${bx}" y="${by}" width="${bw}" height="${bh}" rx="6" fill="none" stroke="#0b2a55" stroke-width="2"/>
-  </svg>`;
+  const W = 300, H = 60, dpr = Math.min(3, window.devicePixelRatio || 1);
+  const cv = document.createElement('canvas');
+  cv.className = 'res';
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext('2d');
+  g.scale(dpr, dpr);
+  const bx = 40, bw = 220, by = 8, bh = 44;
+  const rr = (x, y, w, h, rad) => { g.beginPath(); g.roundRect ? g.roundRect(x, y, w, h, rad) : g.rect(x, y, w, h); };
+  g.fillStyle = '#c9ccd1';                              // vývody
+  rr(2, 27, W - 4, 6, 3); g.fill();
+  const body = () => rr(bx, by, bw, bh, 6);
+  g.fillStyle = '#2f74d0'; body(); g.fill();
+  g.save(); body(); g.clip();
+  r.ids.forEach((id, i) => {
+    const p = r.geo?.[i] || { x: (i + 0.7) / (r.ids.length + 0.6), w: 0.07 };
+    const w = Math.max(9, Math.min(24, p.w * bw));
+    const x = bx + Math.max(0.08, Math.min(0.92, p.x)) * bw - w / 2;
+    g.fillStyle = COLOR[id].css;
+    g.fillRect(x, by, w, bh);
+  });
+  g.restore();
+  g.strokeStyle = '#0b2a55'; g.lineWidth = 2; body(); g.stroke();
+  return cv;
 }
 
 // co daný pruh znamená podle své pozice
