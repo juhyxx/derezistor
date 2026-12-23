@@ -131,23 +131,72 @@ function bodyGain(body) {
 }
 
 // ---------- hlavní analýza ----------
+// Rezistor nemusí ležet přesně uprostřed rámečku: zkusí se tři vodorovné pásy
+// a vezme se ten, kde je tělo rezistoru nejlépe vidět.
+const STRIPS = [0.5, 0.35, 0.65, 0.2, 0.8].map(c => [c - 0.12, c + 0.12]);
+
 export function analyze(img) {
-  const prof = extractProfile(img);
+  let best = null;
+  for (const [a, b] of STRIPS) {
+    const r = analyzeStrip(img, a, b);
+    if (!best || r.score > best.score) best = r;
+  }
+  return best;
+}
+
+// Shluky podobných barev v profilu (hladově od nejhustšího).
+function clusters(lab, w) {
+  const step = Math.max(1, Math.floor(w / 160));
+  const free = new Uint8Array(w).fill(1);
+  const out = [];
+  for (let k = 0; k < 4; k++) {
+    let bestI = -1, bestC = 0;
+    for (let i = 0; i < w; i += step) {
+      if (!free[i]) continue;
+      let c = 0;
+      for (let j = 0; j < w; j += step) if (free[j] && dE(lab[i], lab[j]) < 12) c++;
+      if (c > bestC) { bestC = c; bestI = i; }
+    }
+    if (bestI < 0) break;
+    const members = [];
+    for (let j = 0; j < w; j++) if (free[j] && dE(lab[bestI], lab[j]) < 12) { members.push(j); free[j] = 0; }
+    if (members.length < w * 0.08) break;
+    out.push({ seed: bestI, members });
+  }
+  return out;
+}
+
+// Tělo = shluk, který tvoří souvislý úsek přerušovaný jen pruhy (vysoké pokrytí
+// svého rozsahu). Pozadí po stranách má rozsah přes celou šířku, ale díru uprostřed.
+function pickBody(cl, lab, w) {
+  let best = null;
+  for (const c of cl) {
+    const m = c.members;
+    const lo = m[Math.floor(m.length * 0.03)], hi = m[Math.min(m.length - 1, Math.floor(m.length * 0.97))];
+    const span = hi - lo + 1;
+    if (span < w * 0.25) continue;
+    const inSpan = m.filter(x => x >= lo && x <= hi).length;
+    const coverage = inSpan / span;
+    const dark = lab[c.seed][0] < 25 ? 0.5 : 1;          // tělo rezistoru nebývá skoro černé
+    // dotýká se obou okrajů rámečku -> spíš pozadí (tělo ho vyplní celé jen výjimečně
+    // a pak to platí pro všechny pásy stejně)
+    const edges = lo < w * 0.03 && hi > w * 0.97 ? 0.6 : 1;
+    const score = coverage * Math.sqrt(span / w) * dark * edges;
+    if (!best || score > best.score) best = { ...c, lo, hi, coverage, score };
+  }
+  return best;
+}
+
+function analyzeStrip(img, stripFrom, stripTo) {
+  const prof = extractProfile(img, stripFrom, stripTo);
   const w = prof.length;
   const lab = prof.map(rgbToLab);
+  const none = { width: w, profile: prof, score: 0, ok: false, bands: [], bodyShare: 0 };
 
-  // barva těla = nejhustší shluk barev v profilu
-  const step = Math.max(1, Math.floor(w / 160));
-  let bestI = 0, bestCount = -1;
-  for (let i = 0; i < w; i += step) {
-    let c = 0;
-    for (let j = 0; j < w; j += step) if (dE(lab[i], lab[j]) < 10) c++;
-    if (c > bestCount) { bestCount = c; bestI = i; }
-  }
-  const members = [];
-  for (let j = 0; j < w; j++) if (dE(lab[bestI], lab[j]) < 10) members.push(j);
+  const body = pickBody(clusters(lab, w), lab, w);
+  if (!body) return none;
+  const { lo, hi, members } = body;
   const rawBody = [0, 1, 2].map(k => members.reduce((s, j) => s + prof[j][k], 0) / members.length);
-  const bodyShare = members.length / w;
 
   // korekce expozice a vyvážení bílé podle známé barvy těla
   const gain = bodyGain(rawBody);
@@ -158,32 +207,31 @@ export function analyze(img) {
   const bodyRgb = rawBody.map((v, k) => Math.min(255, v * gain[k]));
   const bodyLab = rgbToLab(bodyRgb);
 
-  // vzdálenost každého sloupce od těla
+  // vzdálenost každého sloupce od těla; práh podle šumu uvnitř těla
   const dist = lab.map(l => dE(l, bodyLab));
-  // práh podle šumu těla (medián vzdáleností = typická odchylka uvnitř těla)
-  const med = [...dist].sort((a, b) => a - b)[Math.floor(w / 2)];
-  const thr = clamp(4 * med, 10, Math.max(10, Math.min(30, otsu(dist) * 0.6)));
+  const inside = dist.slice(lo, hi + 1);
+  const med = [...inside].sort((a, b) => a - b)[Math.floor(inside.length / 2)];
+  const thr = clamp(4 * med, 10, Math.max(10, Math.min(30, otsu(inside) * 0.6)));
 
-  // úseky nad prahem
-  const margin = Math.round(w * 0.02);
+  // úseky nad prahem jen uvnitř těla
   let runs = [];
   let start = -1;
-  for (let x = margin; x <= w - margin; x++) {
-    const on = x < w - margin && dist[x] > thr;
+  for (let x = lo; x <= hi + 1; x++) {
+    const on = x <= hi && dist[x] > thr;
     if (on && start < 0) start = x;
     if (!on && start >= 0) { runs.push([start, x - 1]); start = -1; }
   }
-  // sloučit blízké, zahodit úzké
-  const minGap = Math.max(1, Math.round(w * 0.012));
+  const len = hi - lo + 1;
+  const minGap = Math.max(1, Math.round(len * 0.015));
   const merged = [];
   for (const r of runs) {
     const last = merged[merged.length - 1];
     if (last && r[0] - last[1] <= minGap) last[1] = r[1];
     else merged.push([...r]);
   }
-  const minW = Math.max(2, Math.round(w * 0.015));
-  // úseky dotýkající se okraje rámečku jsou pozadí/konce těla, ne pruhy
-  runs = merged.filter(([a, b]) => b - a + 1 >= minW && a > margin && b < w - margin - 1);
+  const minW = Math.max(2, Math.round(len * 0.02));
+  // pruh musí mít tělo z obou stran (úseky na kraji jsou konce těla / pozadí)
+  runs = merged.filter(([a, b]) => b - a + 1 >= minW && a > lo && b < hi);
 
   let bands = runs.map(([a, b]) => {
     // barva ze středu pruhu (okraje bývají smíchané s tělem)
@@ -192,7 +240,7 @@ export function analyze(img) {
     for (let x = a + pad; x <= b - pad; x++) xs.push(x);
     const rgb = [0, 1, 2].map(k => xs.reduce((s, x) => s + prof[x][k], 0) / xs.length);
     const strength = xs.reduce((s, x) => s + dist[x], 0) / xs.length;
-    return { x0: a, x1: b, center: (a + b) / 2, rgb, strength, ...classify(rgb) };
+    return { x0: a, x1: b, center: (a + b) / 2 - lo, rgb, strength, ...classify(rgb) };
   });
 
   // nejvýš 6 pruhů: ponechat nejvýraznější
@@ -201,7 +249,13 @@ export function analyze(img) {
     bands = bands.filter(b => keep.has(b));
   }
 
-  return { width: w, profile: prof, bodyRgb, bodyShare, threshold: thr, dist, bands };
+  const plausible = bands.length >= 3 && bands.length <= 6;
+  return {
+    width: len, profile: prof, bodyRgb, bodyLo: lo, bodyHi: hi, bodyShare: body.coverage,
+    threshold: thr, dist, bands, ok: plausible,
+    // skóre pásu: jak dobře je vidět tělo + jak výrazné jsou pruhy
+    score: body.score + (plausible ? 0.15 + Math.min(60, bands.reduce((t, b) => t + b.strength, 0) / bands.length) / 60 : 0),
+  };
 }
 
 // ---------- dekódování ----------

@@ -159,7 +159,7 @@ function grabGuide() {
   const inset = 3 / digital;                      // nebrat rámeček samotný
   const sx = (g.left + inset - ox) / s, sy = (g.top + inset - oy) / s;
   const sw = (g.width - 2 * inset) / s, sh = (g.height - 2 * inset) / s;
-  const outW = Math.min(480, Math.round(sw));
+  const outW = Math.min(360, Math.round(sw));
   if (!(outW >= 16)) return null;                 // video ještě/už nemá obraz
   const outH = Math.max(8, Math.round(outW * sh / sw));
   work.width = outW; work.height = outH;
@@ -179,10 +179,11 @@ function loop(t) {
   const res = analyze(img);
   let result = null;
   const n = res.bands.length;
-  if (n >= 3 && n <= 6 && res.bodyShare > 0.25) {
+  if (res.ok && n >= 3 && n <= 6) {
     const o = orient(res.bands.map(b => b.id), res.bands.map(b => b.center), res.width);
     const d = decode(o.ids);
-    if (d && !d.errors.length) result = { key: o.ids.join(','), ids: o.ids, d };
+    // běžné rezistory: 0,1 Ω až 100 MΩ; mimo to je skoro jistě chybné čtení
+    if (d && !d.errors.length && d.ohms >= 0.1 && d.ohms <= 100e6) result = { key: o.ids.join(','), ids: o.ids, d };
   }
 
   history.push(result);
