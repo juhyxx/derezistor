@@ -1,6 +1,6 @@
 {
-  "name": "Rezistor – čtečka barevného kódu",
-  "short_name": "Rezistor",
+  "name": "Resistor – color code reader",
+  "short_name": "Resistor",
   "start_url": "./",
   "scope": "./",
   "display": "fullscreen",

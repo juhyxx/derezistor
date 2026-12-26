@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="cs">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
@@ -8,8 +8,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <meta name="apple-mobile-web-app-title" content="Rezistor">
-  <title>Rezistor</title>
+  <meta name="apple-mobile-web-app-title" content="Resistor">
+  <title>Resistor</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon-192.png">
   <link rel="apple-touch-icon" href="icons/icon-180.png">
@@ -24,22 +24,23 @@
       <div id="tol"></div>
     </div>
 
-    <div id="guide"><span class="tick l"></span><span class="tick r"></span><div id="sharp" class="idle" aria-hidden="true"><i></i></div></div>
+    <div id="stage"><div id="guide"><div id="sharp" class="idle" aria-hidden="true"><i></i></div></div></div>
 
     <div id="colors"></div>
-    <div id="hint">Namiř na rezistor, aby ležel v rámečku. Drž telefon asi 25 cm od něj.</div>
+    <div id="hint">Aim at a resistor so it lies in the frame. Hold the phone about 25 cm away.</div>
   </div>
 
   <div id="controls">
     <div id="camLabel" hidden></div>
     <div class="row">
-      <button id="cam" hidden aria-label="Přepnout fotoaparát">🔄</button>
-      <button id="torch" hidden aria-label="Svítilna">💡</button>
+      <button id="cam" hidden aria-label="Switch camera">🔄</button>
+      <button id="zoom" aria-label="Zoom">3×</button>
+      <button id="torch" hidden aria-label="Torch">💡</button>
     </div>
   </div>
   <div id="focusRow" hidden>
-    <span>Ostření</span>
-    <input id="focus" type="range" aria-label="Ruční ostření">
+    <span>Focus</span>
+    <input id="focus" type="range" aria-label="Manual focus">
     <button id="focusAuto">Auto</button>
   </div>
   <div id="toast" hidden></div>

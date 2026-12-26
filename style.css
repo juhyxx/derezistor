@@ -10,17 +10,22 @@ html, body {
 }
 #overlay {
   position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 2.5vh; padding: env(safe-area-inset-top) 8px calc(96px + env(safe-area-inset-bottom));
+  gap: 2vh; padding: calc(8px + env(safe-area-inset-top)) 8px calc(84px + env(safe-area-inset-bottom));
   pointer-events: none;
 }
-#readout, #colors, #hint { position: relative; z-index: 1; }
+#readout, #colors, #hint { position: relative; z-index: 1; flex: none; }
 #readout { text-align: center; text-shadow: 0 2px 10px rgba(0,0,0,.9), 0 0 2px #000; }
-#value { font-size: clamp(44px, 14vw, 96px); font-weight: 800; letter-spacing: -1px; line-height: 1; }
+#value { font-size: clamp(34px, min(14vw, 9vh), 96px); white-space: nowrap; font-weight: 800; letter-spacing: -1px; line-height: 1; }
 #value.weak { opacity: .55; }
-#tol { font-size: clamp(18px, 5vw, 28px); font-weight: 600; margin-top: 6px; min-height: 1.2em; opacity: .9; }
+#tol { font-size: clamp(15px, min(5vw, 3.2vh), 28px); font-weight: 600; margin-top: 6px; min-height: 1.2em; opacity: .9; }
 
+/* rámeček dostane, co zbude po hodnotě, barvách a nápovědě (výška i šířka) */
+#stage {
+  flex: 1 1 0; min-height: 0; width: 100%; container-type: size;
+  display: flex; align-items: center; justify-content: center;
+}
 #guide {
-  position: relative; width: 94vw; max-width: 720px; aspect-ratio: 2 / 1;
+  position: relative; width: min(88vw, 100cqw, 100cqh, 560px); aspect-ratio: 1 / 1;
   border: 2px solid rgba(255,255,255,.9); border-radius: 14px;
   box-shadow: 0 0 0 100vmax rgba(0,0,0,.35);
 }
@@ -33,11 +38,9 @@ html, body {
 #sharp i { display: block; height: 100%; width: 8%; border-radius: 4px; transition: width .3s, background-color .3s; }
 #sharp.idle { opacity: .35; }
 #sharp.idle i { background: #888 !important; }
-#guide .tick { position: absolute; top: 50%; width: 14px; height: 2px; background: rgba(255,255,255,.9); }
-#guide .tick.l { left: 0; } #guide .tick.r { right: 0; }
 
-#colors { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 140px; width: 100%; }
-#colors .res { width: min(86vw, 420px); aspect-ratio: 5 / 1; height: auto; filter: drop-shadow(0 2px 6px rgba(0,0,0,.7)); }
+#colors { display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 120px; width: 100%; }
+#colors .res { width: min(86vw, 100%, 420px); aspect-ratio: 5 / 1; height: auto; filter: drop-shadow(0 2px 6px rgba(0,0,0,.7)); }
 #colors .labels { display: flex; gap: 6px; justify-content: center; }
 .chip { display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 50px; }
 .chip .sw { width: 22px; height: 22px; border-radius: 10px; border: 2px solid rgba(255,255,255,.85); box-shadow: 0 2px 8px rgba(0,0,0,.6); }
@@ -46,7 +49,7 @@ html, body {
 
 #hint.off { visibility: hidden; }
 #hint .tip { margin-top: 6px; font-weight: 600; opacity: .9; }
-#hint { font-size: 14px; min-height: 2.6em; opacity: .8; text-align: center; text-shadow: 0 1px 4px #000; max-width: 80vw; }
+#hint { font-size: 14px; min-height: 2.6em; max-height: 4.4em; overflow: hidden; opacity: .8; text-align: center; text-shadow: 0 1px 4px #000; max-width: 80vw; }
 
 #controls {
   position: fixed; left: 0; right: 0; bottom: calc(18px + env(safe-area-inset-bottom));
@@ -61,6 +64,7 @@ html, body {
   width: 52px; height: 52px; border-radius: 50%; border: 0; font-size: 24px;
   background: rgba(0,0,0,.5); color: #fff;
 }
+#controls .row > #zoom { font-size: 17px; font-weight: 800; }
 #focusRow {
   position: fixed; left: 16px; right: 16px; bottom: calc(112px + env(safe-area-inset-bottom));
   display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px;
@@ -83,3 +87,30 @@ html, body {
   padding: 32px; font-size: 18px; line-height: 1.5; background: #111;
 }
 [hidden] { display: none !important; }
+
+/* na šířku: rámeček vlevo přes celou výšku, hodnota a barvy uprostřed, tlačítka
+   ve sloupci u pravého okraje */
+@media (orientation: landscape) and (max-height: 600px) {
+  #overlay {
+    display: grid; grid-template-columns: 1fr 1fr 64px; align-items: center; justify-items: center;
+    grid-template-rows: 1fr auto auto auto 1fr;
+    grid-template-areas: "stage . ." "stage readout ." "stage colors ." "stage hint ." "stage . .";
+    gap: 1.5vh 12px;
+    padding: calc(8px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right))
+             calc(8px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  }
+  #stage { grid-area: stage; height: 100%; }
+  #readout { grid-area: readout; }
+  #colors { grid-area: colors; min-height: 0; }
+  #colors .res { width: min(100%, 300px); }
+  #hint { grid-area: hint; max-width: 100%; font-size: 13px; }
+  #value { font-size: clamp(34px, 13vh, 80px); }
+  #tol { font-size: clamp(15px, 5vh, 24px); }
+  #controls {
+    left: auto; top: 0; bottom: 0; right: calc(10px + env(safe-area-inset-right));
+    justify-content: center;
+  }
+  #controls .row { flex-direction: column; }
+  #camLabel { display: none; }
+  #focusRow { left: 50%; right: 88px; bottom: calc(8px + env(safe-area-inset-bottom)); }
+}

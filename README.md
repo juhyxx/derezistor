@@ -1,10 +1,10 @@
 # Rezistor
 
-PWA aplikace, která přes fotoaparát mobilu čte barevný kód rezistoru a rovnou ukazuje jeho hodnotu.
+PWA aplikace, která přes fotoaparát mobilu čte barevný kód rezistoru a rovnou ukazuje jeho hodnotu. Rozhraní aplikace je anglicky.
 
-**Použití:** otevři stránku v mobilu, povol kameru a namiř ji na rezistor tak, aby jeho tělo vyplnilo rámeček. Nahoře se objeví hodnota a tolerance, pod rámečkem rozpoznané barvy i s tím, co která znamená. Přečtená hodnota zůstane na obrazovce, dokud se nepřečte jiná. Rezistor může být v rámečku i mimo střed a nakloněný. Přes „Přidat na plochu“ se dá nainstalovat jako aplikace a funguje i offline.
+**Použití:** otevři stránku v mobilu, povol kameru a namiř ji na rezistor tak, aby ležel ve čtvercovém rámečku. Nahoře se objeví hodnota, tolerance a typ podle barvy těla (béžové = carbon film, modré = metal film), pod rámečkem rozpoznané barvy i s tím, co která znamená. Přečtená hodnota zůstane na obrazovce, dokud se nepřečte jiná; každé nové přečtení pípne, i když vyjde stejná hodnota jako minule; na Androidu telefon i zavibruje. Rezistor může v rámečku ležet v libovolném směru. Přes „Přidat na plochu“ se dá nainstalovat jako aplikace a funguje i offline.
 
-Umí rezistory se 4 až 6 pruhy s béžovým i modrým tělem. Orientaci (odkud se čte) pozná sama. Svítilna se zapne sama a zoom je napevno 3×; telefon drž asi 25 cm od rezistoru. Proužek v rámečku ukazuje ostrost obrazu (zelený = ostré). Zatřesením telefonu se naměřená hodnota smaže (na iPhonu je potřeba jednou klepnout a povolit přístup k pohybu).
+Umí rezistory se 4 až 6 pruhy s béžovým i modrým tělem. Orientaci (odkud se čte) pozná sama. Svítilna se zapne sama. Zoom je 3× (telefon drž asi 25 cm od rezistoru); tlačítkem se dá přepnout na 2×, 1,5× nebo 1× a pak je potřeba jít blíž. Proužek v rámečku ukazuje ostrost obrazu (zelený = ostré). Neostrý obraz se aplikace pokusí doostřit; hodnotu z něj vezme, jen když vyjde stejně pro víc odhadů rozmazání. Zatřesením telefonu se naměřená hodnota smaže (na iPhonu je potřeba jednou klepnout a povolit přístup k pohybu).
 
 ## Vývoj
 
@@ -20,6 +20,24 @@ Kamera v prohlížeči funguje jen přes HTTPS nebo na `localhost`.
 - `app.js`: kamera a zobrazení
 - `sw.js`: offline cache (při změně souborů zvyš `CACHE`)
 
+## Testy
+
+`test/images` obsahuje fotky rezistorů z internetu (Wikimedia Commons, Flickr; autoři a licence v `test/images/ATTRIBUTION.md`), `test/cases.json` polohu těla a správné pruhy každého rezistoru. Test každý rezistor čte jako aplikace (čtvercová oblast kolem něj, natočení neznámé) a navíc fotku otáčí o několik úhlů:
+
+```sh
+node test/run.mjs        # souhrn a seznam chybných
+node test/run.mjs -v     # i co přesně se přečetlo
+node test/run.mjs -d     # uloží výřezy do test/.cache/dump
+```
+
+JPEG se převádí přes `sips`, takže testy běží na macOS.
+
 ## Ladění
 
-S `?debug=1` v adrese posílá aplikace každou sekundu na server (`POST /log`), co vidí: barvy pruhů, jejich zařazení, výsledek a občas výřez obrazu. Slouží k testu s lokálním HTTPS serverem; na GitHub Pages se data nikam neuloží.
+S `?debug=1` v adrese posílá aplikace každou sekundu na server (`POST /log`), co vidí: barvy pruhů, jejich zařazení, výsledek a výřez obrazu. Na GitHub Pages se data nikam neuloží; k testu na mobilu slouží lokální HTTPS server:
+
+```sh
+python3 dev/server.py     # vypíše adresu https://<IP Macu>:8443/?debug=1
+```
+
+Při prvním spuštění vytvoří self-signed certifikát (Safari ho jednou odsouhlasí přes „Zobrazit podrobnosti → navštívit web“). Log jde do `dev/debug.log`, výřezy do `dev/debug.log.img/`.

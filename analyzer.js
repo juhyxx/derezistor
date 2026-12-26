@@ -3,18 +3,18 @@
 // -> klasifikace barvy -> určení orientace -> výpočet hodnoty.
 
 export const COLORS = [
-  { id: 'black',  name: 'černá',    css: '#111111', ref: [22, 22, 22],    digit: 0, mult: 1,    tc: 250 },
-  { id: 'brown',  name: 'hnědá',    css: '#7a4520', ref: [100, 55, 30],   digit: 1, mult: 1e1,  tol: 1,    tc: 100 },
-  { id: 'red',    name: 'červená',  css: '#d32020', ref: [190, 35, 35],   digit: 2, mult: 1e2,  tol: 2,    tc: 50 },
-  { id: 'orange', name: 'oranžová', css: '#f07818', ref: [230, 115, 30],  digit: 3, mult: 1e3,  tc: 15 },
-  { id: 'yellow', name: 'žlutá',    css: '#f2d22a', ref: [230, 205, 45],  digit: 4, mult: 1e4,  tc: 25 },
-  { id: 'green',  name: 'zelená',   css: '#20a040', ref: [35, 140, 65],   digit: 5, mult: 1e5,  tol: 0.5,  tc: 20 },
-  { id: 'blue',   name: 'modrá',    css: '#2050d0', ref: [35, 75, 180],   digit: 6, mult: 1e6,  tol: 0.25, tc: 10 },
-  { id: 'violet', name: 'fialová',  css: '#8a3cc0', ref: [120, 55, 155],  digit: 7, mult: 1e7,  tol: 0.1,  tc: 5 },
-  { id: 'gray',   name: 'šedá',     css: '#8a8a8a', ref: [128, 128, 128], digit: 8, mult: 1e8,  tol: 0.05, tc: 1 },
-  { id: 'white',  name: 'bílá',     css: '#f4f4f4', ref: [238, 238, 238], digit: 9, mult: 1e9 },
-  { id: 'gold',   name: 'zlatá',    css: '#c9a040', ref: [180, 145, 70],  mult: 0.1,  tol: 5 },
-  { id: 'silver', name: 'stříbrná', css: '#c4c4cc', ref: [178, 178, 184], mult: 0.01, tol: 10 },
+  { id: 'black',  name: 'black',    css: '#111111', ref: [22, 22, 22],    digit: 0, mult: 1,    tc: 250 },
+  { id: 'brown',  name: 'brown',    css: '#7a4520', ref: [100, 55, 30],   digit: 1, mult: 1e1,  tol: 1,    tc: 100 },
+  { id: 'red',    name: 'red',      css: '#d32020', ref: [190, 35, 35],   digit: 2, mult: 1e2,  tol: 2,    tc: 50 },
+  { id: 'orange', name: 'orange',   css: '#f07818', ref: [230, 115, 30],  digit: 3, mult: 1e3,  tc: 15 },
+  { id: 'yellow', name: 'yellow',   css: '#f2d22a', ref: [230, 205, 45],  digit: 4, mult: 1e4,  tc: 25 },
+  { id: 'green',  name: 'green',    css: '#20a040', ref: [35, 140, 65],   digit: 5, mult: 1e5,  tol: 0.5,  tc: 20 },
+  { id: 'blue',   name: 'blue',     css: '#2050d0', ref: [35, 75, 180],   digit: 6, mult: 1e6,  tol: 0.25, tc: 10 },
+  { id: 'violet', name: 'violet',   css: '#8a3cc0', ref: [120, 55, 155],  digit: 7, mult: 1e7,  tol: 0.1,  tc: 5 },
+  { id: 'gray',   name: 'gray',     css: '#8a8a8a', ref: [128, 128, 128], digit: 8, mult: 1e8,  tol: 0.05, tc: 1 },
+  { id: 'white',  name: 'white',    css: '#f4f4f4', ref: [238, 238, 238], digit: 9, mult: 1e9 },
+  { id: 'gold',   name: 'gold',     css: '#c9a040', ref: [180, 145, 70],  mult: 0.1,  tol: 5 },
+  { id: 'silver', name: 'silver',   css: '#c4c4cc', ref: [178, 178, 184], mult: 0.01, tol: 10 },
 ];
 export const COLOR = Object.fromEntries(COLORS.map(c => [c.id, c]));
 
@@ -172,13 +172,193 @@ function bodyGain(body) {
 // a vezme se ten, kde je tělo rezistoru nejlépe vidět.
 const STRIPS = [0.5, 0.35, 0.65, 0.2, 0.8].map(c => [c - 0.12, c + 0.12]);
 
-export function analyze(img) {
+export function analyze(img, sigma = 0, strips = STRIPS) {
   let best = null;
-  for (const [a, b] of STRIPS) {
-    const r = analyzeStrip(img, a, b);
+  for (const [a, b] of strips) {
+    const r = analyzeStrip(img, a, b, sigma);
     if (!best || r.score > best.score) best = r;
   }
   return best;
+}
+
+// Neostrý snímek: rozmazání slije úzké pruhy s tělem (na modrém těle je pak červená
+// fialová, černá modrá, hnědá šedá). Když ostrý snímek nedá čtení, profil se doostří
+// pro několik odhadů rozmazání (sigma v px výřezu) ve všech pásech. Doostření ale umí
+// i „vyrobit“ špatnou hodnotu, proto se bere nejčastější čtení, a jen když vyšlo
+// aspoň třikrát a víckrát než kterékoli jiné.
+export const SIGMAS = [2, 3, 4, 5, 6, 7];
+export function analyzeDeblur(img, deblur = true, sigmas = SIGMAS) {
+  const base = analyze(img);
+  const r0 = interpret(base);
+  if (r0 || !base.bodyHi || !deblur) return { res: base, result: r0, base };
+  const votes = new Map();
+  for (const [a, b] of STRIPS) {
+    const raw = extractProfile(img, a, b);
+    for (const sg of sigmas) {
+    const res = analyzeStrip(img, a, b, sg, raw), result = interpret(res);
+    if (!result) continue;
+    const v = votes.get(result.key) || { n: 0, res, result };
+    v.n++;
+    votes.set(result.key, v);
+    }
+  }
+  const ranked = [...votes.values()].sort((p, q) => q.n - p.n);
+  const best = ranked[0];
+  // aspoň 3 shodná čtení (na fotkách z internetu 2 dávala moc špatných hodnot)
+  if (best && best.n >= 3 && !(ranked[1] && ranked[1].n === best.n))
+    return { res: best.res, result: best.result, base, votes: ranked.map(v => v.n) };
+  return { res: base, result: null, base };
+}
+
+// ---------- hledání rezistoru v libovolném natočení ----------
+// Oblast čtení je čtverec (area: střed cx, cy a strana size v px zdroje). Rezistor v ní
+// může ležet jakkoli: zkoušejí se natočení po 15° (0–165°, směr čtení pozná orient()).
+// V otočeném čtvercovém výřezu je tělo jen užší pruh, proto se hledá v hustých úzkých
+// pásech. Nalezené tělo se pak vyřízne znovu, natěsno a v plném rozlišení (readBody).
+// sample(cx, cy, len, ang, outW, outH) vrací ImageData otočeného výřezu: v aplikaci
+// kreslením videa do canvasu, v testech rotCrop().
+export const LOC_ANGLES = Array.from({ length: 12 }, (_, i) => i * 15 * Math.PI / 180);
+export const LOC_W = 200;
+const LOC_STRIPS = [];
+for (let c = 0.1; c < 0.91; c += 0.05) LOC_STRIPS.push([c - 0.05, c + 0.05]);
+
+// Okraje těla v otočeném výřezu: v každém sloupci těla (kde není pruh) se od pásu
+// nahoru a dolů hledá konec barvy těla. Středy mezi okraji se proloží přímkou:
+// její sklon je oprava natočení, výška ve středu těla je střed těla.
+function bodyAxis(img, res) {
+  const { width: w, height: h, data } = img, body = rgbToLab(res.rawBody);
+  const y0 = Math.round(res.strip * h), xs = [], ms = [], th = [];
+  const isBody = (x, y) => { const i = (y * w + x) * 4; return dE(rgbToLab([data[i], data[i + 1], data[i + 2]]), body) < 20; };
+  const step = Math.max(1, Math.floor((res.bodyHi - res.bodyLo) / 40));
+  const inBand = x => res.bands.some(b => x >= b.x0 - 2 && x <= b.x1 + 2);
+  for (let x = res.bodyLo + step; x < res.bodyHi; x += step) {
+    if (inBand(x) || !isBody(x, y0)) continue;
+    let t = y0, b = y0, miss = 0;
+    for (let y = y0 - 1; y >= 0 && miss < 3; y--) { if (isBody(x, y)) { t = y; miss = 0; } else miss++; }
+    miss = 0;
+    for (let y = y0 + 1; y < h && miss < 3; y++) { if (isBody(x, y)) { b = y; miss = 0; } else miss++; }
+    xs.push(x); ms.push((t + b) / 2); th.push(b - t);
+  }
+  if (xs.length < 6) return null;
+  // přímka metodou nejmenších čtverců, pak bez odlehlých bodů znovu
+  const fit = (X, M) => {
+    const n = X.length, mx = X.reduce((a, b) => a + b) / n, my = M.reduce((a, b) => a + b) / n;
+    let sxy = 0, sxx = 0;
+    for (let i = 0; i < n; i++) { sxy += (X[i] - mx) * (M[i] - my); sxx += (X[i] - mx) ** 2; }
+    const sl = sxx ? sxy / sxx : 0;
+    return { sl, at: x => my + sl * (x - mx) };
+  };
+  let f = fit(xs, ms);
+  const err = xs.map((x, i) => Math.abs(ms[i] - f.at(x))), lim = Math.max(2, [...err].sort((a, b) => a - b)[Math.floor(err.length * 0.7)] * 1.5);
+  const keep = xs.map((_, i) => err[i] <= lim);
+  const X2 = xs.filter((_, i) => keep[i]), M2 = ms.filter((_, i) => keep[i]);
+  if (X2.length >= 5) f = fit(X2, M2);
+  const dAng = Math.atan(f.sl);
+  if (Math.abs(dAng) > 0.35) return null;                 // víc než ~20° je spíš chyba měření
+  return { dAng, midY: f.at((res.bodyLo + res.bodyHi) / 2), thick: [...th].sort((a, b) => a - b)[th.length >> 1] };
+}
+
+export function locateAt(sample, area, ang) {
+  const img = sample(area.cx, area.cy, area.size, ang, LOC_W, LOC_W);
+  const res = analyze(img, 0, LOC_STRIPS);
+  if (!res.bodyHi) return { ang, res, img, score: res.score, body: null };
+  const k = area.size / LOC_W;
+  // přesné natočení podle horního a dolního okraje těla (po 15° je jen hrubé)
+  const ax = bodyAxis(img, res), a0 = ang;          // a0 = natočení, ve kterém je výřez
+  if (ax) ang += ax.dAng;
+  // střed těla napříč podle pásu (střed mezi okraji posouvají odlesky a stíny)
+  const midY = res.strip * LOC_W;
+  const bx = ((res.bodyLo + res.bodyHi) / 2 - LOC_W / 2) * k, by = (midY - LOC_W / 2) * k;
+  const body = {
+    cx: area.cx + bx * Math.cos(a0) - by * Math.sin(a0),
+    cy: area.cy + bx * Math.sin(a0) + by * Math.cos(a0),
+    len: (res.bodyHi - res.bodyLo + 1) * k,
+  };
+  // Uživatel míří na rezistor: přednost má tělo blízko středu oblasti a přiměřeně
+  // dlouhé (tělo přes skoro celou šířku čtverce je spíš pozadí než rezistor).
+  const fill = (res.bodyHi - res.bodyLo + 1) / LOC_W;
+  const d = Math.hypot(bx, by) / (area.size / 2);
+  const prior = Math.max(0.2, 1 - 0.8 * d * d) * (fill > 0.9 ? 0.5 : fill < 0.2 ? 0.7 : 1);
+  return { ang, res, img, body, score: res.score * prior };
+}
+
+export const FINE_W = 240, FINE_H = 100;
+export function readBody(sample, body, ang, deblur = true) {
+  const img = sample(body.cx, body.cy, body.len * 1.3, ang, FINE_W, FINE_H);
+  return { img, ...analyzeDeblur(img, deblur) };
+}
+
+// celé čtení oblasti najednou (testy): všechna natočení, doladění ±5° a čtení těla
+export function readArea(sample, area, angles = LOC_ANGLES) {
+  let best = null;
+  for (const a of angles) {
+    const l = locateAt(sample, area, a);
+    if (!best || l.score > best.score) best = l;
+  }
+  for (const d of [-5, 5]) {
+    const l = locateAt(sample, area, best.ang + d * Math.PI / 180);
+    if (l.score > best.score) best = l;
+  }
+  if (!best.body) return { loc: best, result: null };
+  return { loc: best, ...readBody(sample, best.body, best.ang) };
+}
+
+// otočený výřez z ImageData (bilineárně), stejný jako cropRotated() v aplikaci:
+// střed výřezu = (cx, cy), šířka výřezu = len px zdroje, natočení ang
+export function rotCrop(src, cx, cy, len, ang, outW, outH) {
+  const out = new Uint8ClampedArray(outW * outH * 4), { width: W, height: H, data } = src;
+  const k = len / outW, c = Math.cos(ang), s = Math.sin(ang);
+  for (let v = 0; v < outH; v++) for (let u = 0; u < outW; u++) {
+    const dx = (u + 0.5 - outW / 2) * k, dy = (v + 0.5 - outH / 2) * k;
+    const x = cx + dx * c - dy * s - 0.5, y = cy + dx * s + dy * c - 0.5;
+    const o = (v * outW + u) * 4;
+    out[o + 3] = 255;
+    if (x < 0 || y < 0 || x >= W - 1 || y >= H - 1) continue;      // mimo obraz černá
+    const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
+    for (let ch = 0; ch < 3; ch++) {
+      const i = (y0 * W + x0) * 4 + ch;
+      out[o + ch] = (data[i] * (1 - fx) + data[i + 4] * fx) * (1 - fy) + (data[i + W * 4] * (1 - fx) + data[i + W * 4 + 4] * fx) * fy;
+    }
+  }
+  return { width: outW, height: outH, data: out };
+}
+
+// Richardson–Lucy dekonvoluce profilu (v lineárním světle) gaussovským jádrem.
+// Kvůli rychlosti v polovičním rozlišení (rozmazání je hladké, pruhy mají ~15 px).
+function deblurProfile(prof, sigma, iters = 25) {
+  const W = prof.length, w = Math.floor(W / 2), sg = sigma / 2;
+  const r = Math.ceil(sg * 2.5), k = [];
+  for (let i = -r; i <= r; i++) k.push(Math.exp(-i * i / (2 * sg * sg)));
+  const ks = k.reduce((a, b) => a + b);
+  for (let i = 0; i < k.length; i++) k[i] /= ks;
+  const conv = (f, o) => {
+    for (let x = 0; x < w; x++) {
+      let s = 0;
+      for (let i = -r; i <= r; i++) { const j = x + i; s += f[j < 0 ? 0 : j >= w ? w - 1 : j] * k[i + r]; }
+      o[x] = s;
+    }
+  };
+  const out = prof.map(p => p.slice());
+  const g = new Float32Array(w), f = new Float32Array(w), est = new Float32Array(w), ratio = new Float32Array(w), corr = new Float32Array(w);
+  for (let c = 0; c < 3; c++) {
+    for (let x = 0; x < w; x++)
+      g[x] = Math.max(1e-4, (srgbToLinear(prof[2 * x][c]) + srgbToLinear(prof[2 * x + 1][c])) / 2);
+    f.set(g);
+    for (let it = 0; it < iters; it++) {
+      conv(f, est);
+      for (let x = 0; x < w; x++) ratio[x] = g[x] / Math.max(1e-5, est[x]);
+      conv(ratio, corr);                       // jádro je souměrné
+      for (let x = 0; x < w; x++) f[x] = Math.min(1, f[x] * corr[x]);
+    }
+    for (let X = 0; X < W; X++) {             // zpět na plné rozlišení (lineárně)
+      const t = Math.min(w - 1, Math.max(0, (X - 0.5) / 2)), i = Math.floor(t), j = Math.min(w - 1, i + 1);
+      out[X][c] = 255 * linearToSrgb(f[i] + (f[j] - f[i]) * (t - i));
+    }
+  }
+  return out;
+}
+function linearToSrgb(v) {
+  return v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
 }
 
 // Shluky podobných barev v profilu (hladově od nejhustšího).
@@ -245,8 +425,9 @@ function pickBody(cl, lab, w) {
   return best;
 }
 
-function analyzeStrip(img, stripFrom, stripTo) {
-  const prof = extractProfile(img, stripFrom, stripTo);
+function analyzeStrip(img, stripFrom, stripTo, sigma = 0, raw = null) {
+  let prof = raw ? raw.map(p => p.slice()) : extractProfile(img, stripFrom, stripTo);
+  if (sigma > 0) prof = deblurProfile(prof, sigma);
   const w = prof.length;
   const lab = prof.map(rgbToLab);
   const none = { width: w, profile: prof, score: 0, ok: false, bands: [], bodyShare: 0 };
@@ -306,12 +487,18 @@ function analyzeStrip(img, stripFrom, stripTo) {
     const keep = new Set([...bands].sort((p, q) => q.strength - p.strength).slice(0, 6));
     bands = bands.filter(b => keep.has(b));
   }
+  // Tři pruhy: čtvrtý (zlatý) na béžovém těle často nepřekročí práh, liší se od těla
+  // jen málo. Hledá se znovu s nižším prahem mezi krajním pruhem a koncem těla.
+  if (bands.length === 3) {
+    const weak = weakEndBand(prof, dist, lo, hi, bands, thr, minW, len);
+    if (weak) bands = weak.side < 0 ? [weak.band, ...bands] : [...bands, weak.band];
+  }
   unmixBands(bands, bodyRgb);
   refineBands(bands);
 
   const plausible = bands.length >= 3 && bands.length <= 6;
   return {
-    width: len, profile: prof, bodyRgb, bodyLo: lo, bodyHi: hi, bodyShare: body.coverage,
+    sigma, width: len, profile: prof, bodyRgb, rawBody, bodyLo: lo, bodyHi: hi, bodyShare: body.coverage,
     strip: (stripFrom + stripTo) / 2,
     threshold: thr, dist, bands, ok: plausible,
     // skóre pásu: jak dobře je vidět tělo + jak výrazné jsou pruhy
@@ -349,19 +536,63 @@ function unmixBands(bands, body) {
     Object.assign(b, classify(b.rgb));
   }
 }
+function weakEndBand(prof, dist, lo, hi, bands, thr, minW, len) {
+  const low = Math.max(5, thr * 0.4), edge = Math.round(len * 0.04);
+  let best = null;
+  for (const side of [-1, 1]) {
+    const from = side < 0 ? lo + edge : bands[bands.length - 1].x1 + 2;
+    const to = side < 0 ? bands[0].x0 - 2 : hi - edge;
+    let start = -1;
+    for (let x = from; x <= to + 1; x++) {
+      const on = x <= to && dist[x] > low;
+      if (on && start < 0) start = x;
+      if (!on && start >= 0) {
+        const a = start, b = x - 1;
+        start = -1;
+        if (b - a + 1 < minW) continue;
+        const pad = Math.floor((b - a + 1) * 0.25), xs = [];
+        for (let k = a + pad; k <= b - pad; k++) xs.push(k);
+        const strength = xs.reduce((t, k) => t + dist[k], 0) / xs.length;
+        if (!best || strength > best.band.strength) {
+          const rgb = [0, 1, 2].map(c => xs.reduce((t, k) => t + prof[k][c], 0) / xs.length);
+          best = { side, band: { x0: a, x1: b, center: (a + b) / 2 - lo, rgb, strength, weak: true, ...classify(rgb) } };
+        }
+      }
+    }
+  }
+  if (!best) return null;
+  // Tolerance bývá na straně s větším okrajem a oddělená aspoň stejnou mezerou jako
+  // ostatní pruhy mezi sebou; jinak je to spíš stín konce nebo odlesk.
+  const c = bands.map(b => (b.x0 + b.x1) / 2), wc = (best.band.x0 + best.band.x1) / 2;
+  const marginL = c[0] - lo, marginR = hi - c[2];
+  if (best.side < 0 ? marginL < marginR : marginR < marginL) return null;
+  const spacing = (c[2] - c[0]) / 2, gap = best.side < 0 ? c[0] - wc : wc - c[2];
+  if (gap < 0.8 * spacing) return null;
+  // slabý pruh na kraji je tolerance: teplý nebo nevýrazný odstín = zlatá
+  const [L, a, b] = rgbToLab(best.band.rgb), h = Math.atan2(b, a) * 180 / Math.PI;
+  if (best.band.id !== 'gold' && best.band.id !== 'silver') {
+    if (h > 30 && h < 110 && L > 35) best.band.id = 'gold';
+    else return null;
+  }
+  return best;
+}
+
 function refineBands(bands) {
   const info = bands.map(b => {
     const [L, a, bb] = rgbToLab(b.rgb);
     return { L, C: Math.hypot(a, bb), h: Math.atan2(bb, a) * 180 / Math.PI };
   });
-  // černá: velmi tmavá, nebo tmavá a skoro bez barvy
-  const isBlack = info.map(({ L, C }) => L < 15 || (L < 32 && C < 14));
+  // černá: tmavá a skoro bez barvy. Velmi tmavá, ale sytá je hnědá/červená (ostrý
+  // snímek se svítilnou: hnědá [75,9,9] má L 14, ale C 35; černé mají C do 11).
+  // (L < 48 při malé sytosti: černá pod odleskem vychází i světlá, šedá má L ~55+)
+  const isBlack = info.map(({ L, C }) => (L < 32 && C < (L < 15 ? 18 : 14)) || (L < 48 && C < 12));
   bands.forEach((b, i) => { if (isBlack[i]) b.id = 'black'; });
   // teplé tmavší pruhy (kandidáti na hnědou / červenou), i když vyšly jako černá
   const warm = bands.map((_, i) => i).filter(i => {
     const { L, C, h } = info[i];
-    return !isBlack[i] && C >= 14 && L < 50 && h > -30 && h < 55 &&
-      ['red', 'brown', 'violet', 'orange', 'black'].includes(bands[i].id);
+    // hnědá bývá po doostření neostrého snímku do žluta (odstín až ~80°)
+    return !isBlack[i] && C >= 14 && L < 50 && h > -30 && h < 80 &&
+      ['red', 'brown', 'violet', 'black'].includes(bands[i].id);
   });
   if (!warm.length) return;
   const redness = i => info[i].C - 0.8 * info[i].h + info[i].L;
@@ -371,8 +602,10 @@ function refineBands(bands) {
     const d = sorted[k + 1][0] - sorted[k][0];
     if (d > gap) { gap = d; at = k; }
   }
-  if (gap > 15) sorted.forEach(([, i], k) => (bands[i].id = k <= at ? 'brown' : 'red'));
-  else sorted.forEach(([v, i]) => (bands[i].id = v > 60 ? 'red' : 'brown'));
+  // rozdělení podle největší mezery, ale výrazně červený pruh (fotky z internetu:
+  // červená 63–120, hnědá 11–52) zůstane červený a výrazně hnědý hnědý
+  if (gap > 15) sorted.forEach(([v, i], k) => (bands[i].id = v > 62 ? 'red' : v < 35 ? 'brown' : k <= at ? 'brown' : 'red'));
+  else sorted.forEach(([v, i]) => { const id = bands[i].id; bands[i].id = v > 62 ? 'red' : v < 35 ? 'brown' : id === 'red' || id === 'brown' ? id : v > 50 ? 'red' : 'brown'; });
 }
 
 // ---------- dekódování ----------
@@ -403,11 +636,11 @@ export function decode(ids) {
     const c = COLOR[id];
     const role = roles[i];
     if (role === 'd') {
-      if (c.digit === undefined) errors.push(`${i + 1}. pruh nemůže být ${c.name}`);
+      if (c.digit === undefined) errors.push(`band ${i + 1} cannot be ${c.name}`);
       mant = mant * 10 + (c.digit ?? 0); digits++;
     } else if (role === 'm') mult = c.mult;
     else if (role === 't') {
-      if (c.tol === undefined) errors.push(`${c.name} není barva tolerance`);
+      if (c.tol === undefined) errors.push(`${c.name} is not a tolerance color`);
       else tol = c.tol;
     } else if (role === 'c') tc = c.tc ?? null;
   });
@@ -476,13 +709,13 @@ export function formatOhms(v) {
   const units = [[1e9, 'GΩ'], [1e6, 'MΩ'], [1e3, 'kΩ'], [1, 'Ω']];
   for (const [f, u] of units) {
     if (v >= f || f === 1) {
-      const num = (v / f).toLocaleString('cs-CZ', { maximumFractionDigits: 3 });
+      const num = (v / f).toLocaleString('en-US', { maximumFractionDigits: 3 });
       return `${num} ${u}`;
     }
   }
 }
 export function formatTol(t) {
-  return `±${t.toLocaleString('cs-CZ')} %`;
+  return `±${t.toLocaleString('en-US')}%`;
 }
 
 // Ostrost: průměrná šířka přechodu tělo → pruh v profilu (v pixelech výřezu, menší =
@@ -503,4 +736,82 @@ export function edgeWidth(res) {
   if (ws.length < 3) return null;
   ws.sort((p, q) => p - q);
   return ws[Math.floor(ws.length / 2)];
+}
+
+// z nalezených pruhů hodnota, nebo null když čtení nedává smysl
+export function interpret(res) {
+  const n = res.bands.length;
+  if (!res.ok || n < 3 || n > 6) return null;
+  // Rozmazaný obraz: „pruhy“ bývají jen odstíny těla a odlesky (modrá, šedá, stříbrná
+  // na modrém těle). Když se barvou podobá tělu víc pruhů, čtení se zahodí.
+  if (res.bodyRgb) {
+    const bodyId = classify(res.bodyRgb).id, bl = rgbToLab(res.bodyRgb);
+    const like = res.bands.filter(b => {
+      const l = rgbToLab(b.raw || b.rgb);
+      return b.id === bodyId || Math.hypot(l[0] - bl[0], l[1] - bl[1], l[2] - bl[2]) < 15;
+    }).length;
+    // Doostřený neostrý snímek: pruh v barvě těla je skoro jistě zbytek rozmazání
+    // (černá na modrém těle vyjde modrá), takže tam stačí jeden.
+    if (like >= 2) return null;
+    // Doostřený neostrý snímek na modrém těle: modrý pruh je skoro jistě zbytek
+    // rozmazání (černá vyjde modrá). (Na béžovém těle to nejde: hnědá má odstín těla.)
+    if (res.sigma) {
+      const hue = l => Math.atan2(l[2], l[1]) * 180 / Math.PI, bh = hue(bl);
+      if (Math.hypot(bl[1], bl[2]) > 20 && bh > -140 && bh < -60 && res.bands.some(b => {
+        const l = rgbToLab(b.rgb);
+        return Math.hypot(l[1], l[2]) > 15 && Math.abs(((hue(l) - bh + 540) % 360) - 180) < 45;
+      })) return null;
+    }
+  }
+  const bodyLen = res.bodyHi - res.bodyLo + 1;          // středy pruhů jsou od začátku těla
+  const widths = res.bands.map(b => b.x1 - b.x0 + 1);
+  const centers = res.bands.map(b => b.center);
+  let o = orient(res.bands.map(b => b.id), centers, bodyLen, widths);
+  // Zlatý pruh tolerance se na fotkách často čte jako bílá nebo žlutá (odlesk,
+  // vyvážení bílé; s hnědou to nejde, přibylo špatných čtení). U 4 pruhů bez
+  // zlaté/stříbrné se zkusí zlatá na konci, jehož pruh má odstín zlaté; kterou
+  // stranu, rozhodne skóre orientace (mezery, šířka pruhu).
+  if (n === 4 && !['gold', 'silver'].includes(o.ids[3])) {
+    let best = null;
+    for (const end of [0, n - 1]) {
+      const b = res.bands[end], [L, a, bb] = rgbToLab(b.rgb), h = Math.atan2(bb, a) * 180 / Math.PI;
+      if (!['white', 'yellow'].includes(b.id) || h < 30 || h > 110 || L < 30) continue;
+      const ids = res.bands.map((x, i) => (i === end ? 'gold' : x.id));
+      const fwd = end === n - 1;
+      const c = fwd ? centers : centers.map(x => bodyLen - x).reverse();
+      const w = fwd ? widths : [...widths].reverse();
+      const seq = fixRoles(fwd ? ids : [...ids].reverse());
+      const s = orientationScore(seq, c, bodyLen, w);
+      if (!best || s > best.s) best = { s, o: { ids: seq, reversed: !fwd } };
+    }
+    if (best) o = best.o;
+  }
+  const d = decode(o.ids);
+  // běžné rezistory: 0,1 Ω až 100 MΩ; mimo to je skoro jistě chybné čtení
+  if (!d || d.errors.length || d.ohms < 0.1 || d.ohms > 100e6) return null;
+  // skutečné rezistory mají hodnotu z řady E24 / E96; jiná je skoro jistě chyba čtení
+  if (!d.series) return null;
+  // Doostření dělá mezi pruhy světlé zákmity, které se čtou jako stříbrná/zlatá
+  // navíc: u doostřeného čtení ne 6 pruhů ani násobitel 0,1 / 0,01.
+  if (res.sigma && (n === 6 || ['gold', 'silver'].includes(o.ids[layout(n).indexOf('m')]))) return null;
+  // Béžové (uhlíkové) rezistory mají 4 pruhy: pátý je skoro jistě odlesk nebo stín
+  // (v testech z fotek z internetu bylo všech 12 takových čtení špatně).
+  if (n >= 5 && bodyKind(res.bodyRgb) === 'carbon film') return null;
+  // 3 pruhy a 4 pruhy bez zlaté/stříbrné tolerance bývají neúplné čtení (chybí pruh)
+  if (n === 3) return null;
+  if (n === 4 && !['gold', 'silver'].includes(o.ids[3])) return null;
+  // poloha a šířka pruhů na těle (0–1) pro nakreslení rezistoru
+  let geo = res.bands.map((b, i) => ({ x: b.center / bodyLen, w: widths[i] / bodyLen }));
+  if (o.reversed) geo = geo.map(g => ({ x: 1 - g.x, w: g.w })).reverse();
+  return { key: o.ids.join(','), ids: o.ids, d, geo, kind: bodyKind(res.bodyRgb) };
+}
+
+// Typ rezistoru podle barvy těla (jen vodítko, není to norma): béžové bývají uhlíkové,
+// světle modré metalizované. U jiných barev se typ neurčuje.
+export function bodyKind(rgb) {
+  if (!rgb) return null;
+  const [L, a, b] = rgbToLab(rgb), C = Math.hypot(a, b), h = Math.atan2(b, a) * 180 / Math.PI;
+  if (L > 45 && C > 10 && C < 50 && h > 50 && h < 100) return 'carbon film';
+  if (L > 35 && C > 15 && h > -135 && h < -65) return 'metal film';
+  return null;
 }
