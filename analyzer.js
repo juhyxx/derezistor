@@ -493,8 +493,19 @@ function analyzeStrip(img, stripFrom, stripTo, sigma = 0, raw = null) {
     const weak = weakEndBand(prof, dist, lo, hi, bands, thr, minW, len);
     if (weak) bands = weak.side < 0 ? [weak.band, ...bands] : [...bands, weak.band];
   }
+  // Šest pruhů na modrém těle: jeden bývá navíc, stín na konci těla (čte se jako modrý
+  // nebo šedý) nebo odlesk (stříbrný, bílý). Prozradí ho odstín těla; skutečná modrá je
+  // posunutá do fialova a skutečná šedá je skoro bez barvy.
+  if (bands.length === 6 && bodyKind(bodyRgb) === 'metal film') {
+    const hue = rgb => { const [, a, b] = rgbToLab(rgb); return Math.atan2(b, a) * 180 / Math.PI; };
+    const bh = hue(bodyRgb), tint = b => b.rgb[2] - b.rgb[0];
+    const shade = b => (b.id === 'blue' && Math.abs(hue(b.rgb) - bh) < 18) || (b.id === 'gray' && tint(b) > 40);
+    const glare = b => ['silver', 'white'].includes(b.id) && tint(b) > 80;
+    const extra = [0, 5, 1, 2, 3, 4].find(k => glare(bands[k]) || ((k === 0 || k === 5) && shade(bands[k])));
+    if (extra !== undefined) bands = bands.filter((_, k) => k !== extra);
+  }
   unmixBands(bands, bodyRgb);
-  refineBands(bands);
+  refineBands(bands, bodyKind(bodyRgb) === 'metal film');
 
   const plausible = bands.length >= 3 && bands.length <= 6;
   return {
@@ -510,7 +521,7 @@ function analyzeStrip(img, stripFrom, stripTo, sigma = 0, raw = null) {
 // absolutní barva hnědé a červené se mezi rezistory a osvětlením překrývá, ale na
 // stejném rezistoru je červená vždy „červenější“ (sytější, světlejší, odstín víc do
 // purpurova) než hnědá.
-export function _refine(bands, body) { if (body) unmixBands(bands, body); return refineBands(bands); }
+export function _refine(bands, body) { if (body) unmixBands(bands, body); return refineBands(bands, bodyKind(body) === 'metal film'); }
 
 // Rozmazaný obraz (třeba na stole s texturou) přimíchá do úzkých pruhů barvu těla:
 // černá pak vyjde modročerná, hnědá šedá, červená fialová. Nejtmavší pruh by měl být
@@ -577,7 +588,7 @@ function weakEndBand(prof, dist, lo, hi, bands, thr, minW, len) {
   return best;
 }
 
-function refineBands(bands) {
+function refineBands(bands, blueBody = false) {
   const info = bands.map(b => {
     const [L, a, bb] = rgbToLab(b.rgb);
     return { L, C: Math.hypot(a, bb), h: Math.atan2(bb, a) * 180 / Math.PI };
@@ -586,15 +597,40 @@ function refineBands(bands) {
   // snímek se svítilnou: hnědá [75,9,9] má L 14, ale C 35; černé mají C do 11).
   // (L < 48 při malé sytosti: černá pod odleskem vychází i světlá, šedá má L ~55+)
   const isBlack = info.map(({ L, C }) => (L < 32 && C < (L < 15 ? 18 : 14)) || (L < 48 && C < 12));
-  bands.forEach((b, i) => { if (isBlack[i]) b.id = 'black'; });
+  // Podexponovaný snímek na modrém těle: hnědá i šedá vyjdou skoro černé. Když je na
+  // rezistoru ještě zřetelně černější pruh, porovnají se s ním: hnědá má navíc červenou
+  // složku, šedá je světlejší. Zlatá vyjde šedá, ale do žluta (šedá by byla do modra).
+  const darkBrown = bands.map(() => false);
+  if (blueBody && bands.length) {
+    const k = info.reduce((m, v, i) => (v.L < info[m].L ? i : m), 0), warmth = b => b.rgb[0] - b.rgb[1];
+    const hasBlack = info[k].L < 18 && warmth(bands[k]) < 6;
+    bands.forEach((b, i) => {
+      const { L, C, h } = info[i];
+      if (b.id === 'gray' && C >= 13 && h > 60 && h < 120) b.id = 'gold';
+      // zlatá pod odleskem je skoro bez barvy, ale modré složky má pořád nejmíň
+      // (šedá a stříbrná mají zelenou a modrou stejnou nebo jdou do modra)
+      const [r, g, bl] = b.rgb;
+      if (r - bl >= 14 && g - bl >= 10 && (b.id === 'gray' || b.id === 'silver' || (b.id === 'brown' && L > 50))) b.id = 'gold';
+      if (!hasBlack || i === k) return;
+      if (L < 42 && C >= 6 && C < 22 && h > -40 && h < 80 && warmth(b) >= 12) { darkBrown[i] = true; isBlack[i] = false; }
+      else if ((b.id === 'black' || isBlack[i]) && L > info[k].L + 18) { b.id = 'gray'; isBlack[i] = false; }
+    });
+  }
+  bands.forEach((b, i) => { if (isBlack[i]) b.id = 'black'; if (darkBrown[i]) b.id = 'brown'; });
   // teplé tmavší pruhy (kandidáti na hnědou / červenou), i když vyšly jako černá
   const warm = bands.map((_, i) => i).filter(i => {
     const { L, C, h } = info[i];
     // hnědá bývá po doostření neostrého snímku do žluta (odstín až ~80°)
-    return !isBlack[i] && C >= 14 && L < 50 && h > -30 && h < 80 &&
+    return !isBlack[i] && !darkBrown[i] && C >= 14 && L < 50 && h > -30 && h < 80 &&
       ['red', 'brown', 'violet', 'black'].includes(bands[i].id);
   });
   if (!warm.length) return;
+  // vedle tmavě hnědé je červená zřetelně sytější
+  const refC = Math.max(0, ...info.filter((_, i) => darkBrown[i]).map(v => v.C));
+  if (refC) {
+    warm.forEach(i => { bands[i].id = info[i].C > 1.8 * refC ? 'red' : 'brown'; });
+    return;
+  }
   const redness = i => info[i].C - 0.8 * info[i].h + info[i].L;
   const sorted = warm.map(i => [redness(i), i]).sort((p, q) => p[0] - q[0]);
   let gap = 0, at = -1;
@@ -668,15 +704,20 @@ function orientationScore(ids, centers, width, widths) {
   if (tIdx >= 0) {
     const t = ids[tIdx];
     if (n <= 4) { if (t === 'gold' || t === 'silver') s += 4; }
-    else s += ({ brown: 1, red: 0.5, gold: 0.5, gray: -1 })[t] || 0;
+    // Hnědá je zdaleka nejčastější: část rezistorů má oba konce souměrné a okraje i šířky
+    // pruhů pak rozhodují jen šumem (2 kΩ 1 % se četl odzadu jako 110 Ω 2 %).
+    // Proto proti jiné toleranci přebije dvě vodítka geometrie, ale ne všechna tři.
+    else s += ({ brown: 7, red: 0.5, gold: 0.5, gray: -1 })[t] || 0;
   }
   // Geometrie konců (změřeno na skutečných rezistorech): pruh tolerance bývá širší (89 %),
   // dál od konce těla (82 %) a oddělený větší mezerou (79 %). Každé vodítko hlasuje.
   if (tIdx > 0 && centers && centers.length === n) {
+    // u 5–6 pruhů bývají konce skoro souměrné, malý rozdíl je jen šum měření
+    const lim = n >= 5 ? 1.15 : 1.05;
     const vote = (tolSide, firstSide) => {
       if (!(tolSide > 0 && firstSide > 0)) return 0;
       const r = tolSide / firstSide;
-      return r > 1.05 ? 1 : r < 1 / 1.05 ? -1 : 0;
+      return r > lim ? 1 : r < 1 / lim ? -1 : 0;
     };
     const last = n - 1;
     s += 1.5 * vote(centers[tIdx] - centers[tIdx - 1], centers[1] - centers[0]);
@@ -685,6 +726,8 @@ function orientationScore(ids, centers, width, widths) {
   }
   const d = decode(ids);
   if (d && d.series) s += 2;
+  // nemožná hodnota (interpret() by ji zahodil) = čte se z opačného konce
+  if (d && (d.ohms < 0.1 || d.ohms > 100e6)) s -= 10;
   return s;
 }
 
