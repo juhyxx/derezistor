@@ -162,6 +162,12 @@ function bodyGain(body) {
     if (d < best) { best = d; ref = r; }
   }
   const L = clamp(lum(ref) / Math.max(1, lum(body)), 0.6, 2.5);
+  // Béžové tělo v hodně teplém světle: modrá složka skoro zmizí a jen zesvětlením by
+  // z hnědé byla oranžová (10 kΩ se četlo jako 33 kΩ). Srovná se poměr červené a zelené.
+  const [r, g, b] = body;
+  if (ref[0] > ref[2] && r > 40 && b < 0.3 * r && g > 0.6 * r && g < 0.9 * r) {
+    return [clamp(ref[0] / r, 0.6, 2.5), clamp(ref[1] / g, 0.6, 2.8), clamp(ref[2] / Math.max(1, b), 0.6, 2.5)];
+  }
   // vyvážení bílé jen když je tělo opravdu podobné referenci
   const wb = best < 0.06;
   return [0, 1, 2].map(k => L * (wb ? clamp(ref[k] / Math.max(1, body[k]) / L, 0.8, 1.25) : 1));
@@ -493,6 +499,10 @@ function analyzeStrip(img, stripFrom, stripTo, sigma = 0, raw = null) {
     const weak = weakEndBand(prof, dist, lo, hi, bands, thr, minW, len);
     if (weak) bands = weak.side < 0 ? [weak.band, ...bands] : [...bands, weak.band];
   }
+  if (bands.length === 4 && isBluish(bodyRgb)) {
+    const pale = paleBand(prof, lab, dist, bands, bodyLab, thr, minW);
+    if (pale) bands = [...bands, pale].sort((p, q) => p.x0 - q.x0);
+  }
   // Šest pruhů na modrém těle: jeden bývá navíc, stín na konci těla (čte se jako modrý
   // nebo šedý) nebo odlesk (stříbrný, bílý). Prozradí ho odstín těla; skutečná modrá je
   // posunutá do fialova a skutečná šedá je skoro bez barvy.
@@ -504,8 +514,12 @@ function analyzeStrip(img, stripFrom, stripTo, sigma = 0, raw = null) {
     const extra = [0, 5, 1, 2, 3, 4].find(k => glare(bands[k]) || ((k === 0 || k === 5) && shade(bands[k])));
     if (extra !== undefined) bands = bands.filter((_, k) => k !== extra);
   }
-  unmixBands(bands, bodyRgb);
-  refineBands(bands, bodyKind(bodyRgb) === 'metal film');
+  if (dehazeBands(bands, bodyRgb)) refineHazy(bands);
+  else {
+    unmixBands(bands, bodyRgb);
+    refineBands(bands, bodyKind(bodyRgb) === 'metal film');
+    refineByPlace(bands, bodyKind(bodyRgb) === 'metal film');
+  }
 
   const plausible = bands.length >= 3 && bands.length <= 6;
   return {
@@ -546,6 +560,73 @@ function unmixBands(bands, body) {
     b.rgb = b.rgb.map((v, k) => clamp(v - a * body[k], 0, 255));
     Object.assign(b, classify(b.rgb));
   }
+}
+// Závoj (odlesk na sáčku, protisvětlo) přičte ke všem barvám stejné světlo: černá je pak
+// tmavě šedá, červená hnědá a hnědá černá. Když je nejtmavší pruh neutrální, ale zdaleka
+// ne černý, je to černá se závojem: její světlo se odečte ode všech pruhů (lineárně)
+// a jas se dorovná tak, aby tělo zůstalo stejně světlé.
+function dehazeBands(bands, body) {
+  // jen modré tělo s 5 pruhy (na béžových přibylo záměn hnědé za červenou)
+  if (bands.length < 5 || !isBluish(body)) return false;
+  const info = bands.map(b => { const [L, x, y] = rgbToLab(b.rgb); return { L, C: Math.hypot(x, y) }; });
+  const k = info.reduce((m, v, i) => (v.L < info[m].L ? i : m), 0);
+  if (info[k].L < 22 || info[k].L > 45 || info[k].C > 13) return false;
+  const haze = bands[k].rgb.map(v => 0.92 * srgbToLinear(v)), bl = body.map(srgbToLinear);
+  const f = lum(bl) / Math.max(0.05, lum(bl.map((v, i) => v - haze[i])));
+  for (const b of bands) {
+    b.raw = b.rgb;
+    b.rgb = b.rgb.map((v, i) => 255 * linearToSrgb(clamp((srgbToLinear(v) - haze[i]) * f, 0, 1)));
+    Object.assign(b, classify(b.rgb));
+  }
+  return true;
+}
+// modré tělo i v teplém světle, kde je skoro šedé (bodyKind je přísnější)
+function isBluish(rgb) {
+  const [L, a, b] = rgbToLab(rgb), h = Math.atan2(b, a) * 180 / Math.PI;
+  return L > 35 && Math.hypot(a, b) >= 7 && h > -150 && h < -60;
+}
+
+// Barvy po odečtení závoje (změřeno na odporech v sáčcích): červená je sytá s odstínem
+// do 48°, hnědá málo sytá s odstínem 48–95°; zlatá i vybledlá zůstává světlá a do žluta.
+function refineHazy(bands) {
+  bands.forEach((b, i) => {
+    const [L, x, y] = rgbToLab(b.rgb), C = Math.hypot(x, y), h = Math.atan2(y, x) * 180 / Math.PI;
+    if (L < 12 && C < 14) b.id = 'black';
+    else if (L < 58 && C >= 18 && h > -20 && h < 48) b.id = 'red';
+    else if (L < 58 && C >= 4 && C < 26 && h >= 40 && h < 95) b.id = 'brown';
+    else if (['gray', 'silver', 'black'].includes(b.id) && b.rgb[0] - b.rgb[1] >= 20 && b.rgb[0] - b.rgb[2] >= 4) b.id = 'red';
+    else if (L < 50 && b.rgb[2] >= b.rgb[0] - 4 && b.rgb[0] >= b.rgb[1] && b.rgb[2] - b.rgb[1] >= 16) b.id = 'violet';
+    else if (L >= 55 && h >= 60 && h < 175 && b.rgb[0] >= b.rgb[2] && (C >= 18 || (i > 0 && i < bands.length - 1))) b.id = 'gold';
+    else if (b.id === 'white' && i > 0 && i < bands.length - 1) b.id = 'silver';
+  });
+  // Krajní pruh nemůže být černý (první číslice není nula, černá tolerance není):
+  // jeden takový je tmavá hnědá.
+  if (bands.length === 5) {
+    const ends = [bands[0], bands[4]].filter(b => b.id === 'black');
+    if (ends.length === 1) ends[0].id = 'brown';
+  }
+}
+
+// Stříbrný násobitel se od světle modrého těla skoro neliší a práh ho nenajde: zůstanou
+// 4 pruhy s jednou velkou mezerou. V ní se hledá méně sytý světlý pruh s nižším prahem.
+function paleBand(prof, lab, dist, bands, bodyLab, thr, minW) {
+  const gaps = bands.slice(1).map((b, i) => ({ a: bands[i].x1 + 2, b: b.x0 - 2, w: b.x0 - bands[i].x1 }));
+  const big = gaps.reduce((m, g) => (g.w > m.w ? g : m)), rest = gaps.filter(g => g !== big);
+  if (big.w < 2 * Math.max(...rest.map(g => g.w))) return null;
+  const chroma = l => Math.hypot(l[1], l[2]), bc = chroma(bodyLab), low = Math.max(5, thr * 0.35);
+  let best = null, start = -1;
+  for (let x = big.a; x <= big.b + 1; x++) {
+    const on = x <= big.b && dist[x] > low && chroma(lab[x]) < 0.8 * bc && lab[x][0] > bodyLab[0] - 8;
+    if (on && start < 0) start = x;
+    if (!on && start >= 0) { if (!best || x - start > best[1] - best[0] + 1) best = [start, x - 1]; start = -1; }
+  }
+  if (!best || best[1] - best[0] + 1 < minW) return null;
+  const mid = (best[0] + best[1]) / 2, pos = (mid - big.a) / (big.b - big.a);
+  if (pos < 0.2 || pos > 0.8) return null;
+  const xs = []; for (let x = best[0]; x <= best[1]; x++) xs.push(x);
+  const rgb = [0, 1, 2].map(c => xs.reduce((t, k) => t + prof[k][c], 0) / xs.length);
+  const strength = xs.reduce((t, k) => t + dist[k], 0) / xs.length;
+  return { x0: best[0], x1: best[1], center: mid - (bands[0].x0 - bands[0].center + (bands[0].x1 - bands[0].x0) / 2), rgb, strength, weak: true, ...classify(rgb), id: 'silver' };
 }
 function weakEndBand(prof, dist, lo, hi, bands, thr, minW, len) {
   const low = Math.max(5, thr * 0.4), edge = Math.round(len * 0.04);
@@ -588,6 +669,47 @@ function weakEndBand(prof, dist, lo, hi, bands, thr, minW, len) {
   return best;
 }
 
+// Opravy podle místa pruhu, na které samotná barva nestačí.
+function refineByPlace(bands, blueBody) {
+  const n = bands.length, last = n - 1;
+  const lab = b => { const [L, a, bb] = rgbToLab(b.rgb); return { L, C: Math.hypot(a, bb) }; };
+  // Šedá pod teplým světlem svítilny vyjde zlatá nebo hnědá. Vedle krajní modré, zelené
+  // nebo fialové (ta je první číslicí, ne tolerancí) ale zlatý násobitel být nemůže.
+  if (n === 5) {
+    // Světle zelená vyjde žlutá a modrá vedle ní fialová (56 kΩ se četlo jako 47 kΩ);
+    // skutečná žlutá má červené víc než zelené
+    if (blueBody) for (const [end, i] of [[0, 1], [last, last - 1]]) {
+      const e = bands[end], b = bands[i];
+      if (e.id === 'yellow' && e.rgb[1] > 1.1 * e.rgb[0]) e.id = 'green';
+      if (e.id === 'green' && b.id === 'violet' && b.rgb[2] > 1.2 * b.rgb[0]) b.id = 'blue';
+    }
+    for (const [end, i] of [[0, 1], [last, last - 1]]) {
+      const b = bands[i], { L, C } = lab(b);
+      if (['blue', 'green', 'violet'].includes(bands[end].id) && ['gold', 'brown'].includes(b.id) && L > 32 && C < 26) b.id = 'gray';
+      // krajní zlatá nikdy není do zelena, to je šedá (8,2 kΩ)
+      const e = bands[end];
+      if (blueBody && e.id === 'gold' && e.rgb[1] > e.rgb[0] + 8) e.id = 'gray';
+      // Když je na jednom konci jistě číslice, jsou na druhém násobitel a tolerance. Dva
+      // stejné tmavě červené pruhy jsou spíš hnědé: ±1 % je běžná, ±2 % vzácná
+      // (6,8 kΩ se četlo jako 68 kΩ).
+      const t = bands[last - end], m = bands[last - i];
+      if (blueBody && ['blue', 'green', 'violet', 'gray', 'yellow', 'orange'].includes(e.id) && t.id === 'red' && m.id === 'red' &&
+          Math.max(t.rgb[0], m.rgb[0]) < 110 && Math.abs(t.rgb[0] - m.rgb[0]) < 25) t.id = m.id = 'brown';
+    }
+  }
+  // Čtyři pruhy na modrém těle s vybledlou „zlatou“ na kraji: je to šedá a krajní modrý
+  // pruh splynul s tělem (6,8 kΩ se četlo jako 11 Ω)
+  if (n === 4 && blueBody) for (const i of [0, last]) if (bands[i].id === 'gold' && (lab(bands[i]).C < 26 || bands[i].rgb[1] > bands[i].rgb[0])) bands[i].id = 'gray';
+  // 10 MΩ se četlo jako 30 MΩ: oranžová je mnohem jasnější než zlatá, hnědá jen o málo.
+  // Jen s modrým násobitelem: hodnoty nad 10 MΩ jsou vzácné, kdežto třeba u 330 Ω by to
+  // škodilo. U přesvícených snímků se to poznat nedá.
+  const gold = n === 4 ? [0, last].find(i => bands[i].id === 'gold') : undefined;
+  if (gold !== undefined) {
+    const first = bands[last - gold];
+    if (first.id === 'orange' && bands[gold ? 2 : 1].id === 'blue' && first.rgb[0] < 200 && first.rgb[0] < 1.35 * bands[gold].rgb[0]) first.id = 'brown';
+  }
+}
+
 function refineBands(bands, blueBody = false) {
   const info = bands.map(b => {
     const [L, a, bb] = rgbToLab(b.rgb);
@@ -611,12 +733,21 @@ function refineBands(bands, blueBody = false) {
       // (šedá a stříbrná mají zelenou a modrou stejnou nebo jdou do modra)
       const [r, g, bl] = b.rgb;
       if (r - bl >= 14 && g - bl >= 10 && (b.id === 'gray' || b.id === 'silver' || (b.id === 'brown' && L > 50))) b.id = 'gold';
+      // tmavá oranžová vypadá jako zlatá, ale zelené má mnohem míň (330 Ω se četlo 10 Ω)
+      if (bands.length >= 5 && b.id === 'gold' && g < 0.8 * r && C > 28) b.id = 'orange';
       if (!hasBlack || i === k) return;
       if (L < 42 && C >= 6 && C < 22 && h > -40 && h < 80 && warmth(b) >= 12) { darkBrown[i] = true; isBlack[i] = false; }
       else if ((b.id === 'black' || isBlack[i]) && L > info[k].L + 18) { b.id = 'gray'; isBlack[i] = false; }
     });
   }
   bands.forEach((b, i) => { if (isBlack[i]) b.id = 'black'; if (darkBrown[i]) b.id = 'brown'; });
+  // Světlá hnědá na béžovém těle vyjde oranžová. Vedle opravdu oranžové je ale zřetelně
+  // tmavší (10 kΩ se četlo jako 30 kΩ).
+  const orange = bands.map((_, i) => i).filter(i => bands[i].id === 'orange');
+  if (!blueBody && orange.length > 1) {
+    const top = Math.max(...orange.map(i => info[i].L));
+    orange.forEach(i => { if (info[i].L < top - 18) bands[i].id = 'brown'; });
+  }
   // teplé tmavší pruhy (kandidáti na hnědou / červenou), i když vyšly jako černá
   const warm = bands.map((_, i) => i).filter(i => {
     const { L, C, h } = info[i];
@@ -735,7 +866,10 @@ function orientationScore(ids, centers, width, widths) {
 // stříbrná nemůže být číslice: na místě číslice je to šedá (vypadají skoro stejně)
 function fixRoles(ids) {
   const roles = layout(ids.length);
-  return ids.map((id, i) => (roles[i] === 'd' && id === 'silver' ? 'gray' : id));
+  // a zlatá u 5 pruhů je na místě číslice oranžová
+  return ids.map((id, i) => (roles[i] === 'd' && id === 'silver' ? 'gray'
+    : ids.length === 5 && roles[i] === 'd' && id === 'gold' ? 'orange'
+    : id));
 }
 
 export function orient(ids, centers, width, widths) {
@@ -743,8 +877,11 @@ export function orient(ids, centers, width, widths) {
   const rev = fixRoles([...ids].reverse());
   const revC = centers ? centers.map(c => width - c).reverse() : null;
   const revW = widths ? [...widths].reverse() : null;
-  const a = orientationScore(fwd, centers, width, widths);
-  const b = orientationScore(rev, revC, width, revW);
+  // zlatá nebo stříbrná na místě číslice je špatně přečtená oranžová / šedá,
+  // ale spíš se čte z druhé strany
+  const swaps = seq => (seq.length === 5 ? 3 * seq.slice(0, 3).filter(id => id === 'gold' || id === 'silver').length : 0);
+  const a = orientationScore(fwd, centers, width, widths) - swaps(ids);
+  const b = orientationScore(rev, revC, width, revW) - swaps([...ids].reverse());
   return b > a ? { ids: rev, reversed: true } : { ids: fwd, reversed: false };
 }
 
@@ -809,6 +946,15 @@ export function interpret(res) {
   const bodyLen = res.bodyHi - res.bodyLo + 1;          // středy pruhů jsou od začátku těla
   const widths = res.bands.map(b => b.x1 - b.x0 + 1);
   const centers = res.bands.map(b => b.center);
+  // Béžové tělo: stín na jeho konci se čte jako zlatý pruh. Prozradí ho zlatá na obou
+  // koncích, nebo čtyři pruhy namačkané ke „zlatému“ konci a na druhém prázdno (skutečná
+  // zlatá se tam ztratila). Radši nic než 300 Ω místo 10 kΩ.
+  if (res.bodyRgb && res.bodyRgb[0] > res.bodyRgb[2]) {
+    const G = i => ['gold', 'yellow'].includes(res.bands[i].id);
+    if (n === 5 && G(0) && G(4)) return null;
+    const m0 = centers[0], m1 = bodyLen - centers[n - 1];
+    if (n === 4 && ((G(0) && m1 > 0.35 * bodyLen && m1 > 3 * m0) || (G(3) && m0 > 0.35 * bodyLen && m0 > 3 * m1))) return null;
+  }
   let o = orient(res.bands.map(b => b.id), centers, bodyLen, widths);
   // Zlatý pruh tolerance se na fotkách často čte jako bílá nebo žlutá (odlesk,
   // vyvážení bílé; s hnědou to nejde, přibylo špatných čtení). U 4 pruhů bez
@@ -843,6 +989,8 @@ export function interpret(res) {
   // 3 pruhy a 4 pruhy bez zlaté/stříbrné tolerance bývají neúplné čtení (chybí pruh)
   if (n === 3) return null;
   if (n === 4 && !['gold', 'silver'].includes(o.ids[3])) return null;
+  // modré tělo, 4 pruhy a stříbrná na konci: skoro vždy 5 pruhů, z nichž se krajní nenašel
+  if (n === 4 && o.ids[3] === 'silver' && bodyKind(res.bodyRgb) === 'metal film') return null;
   // poloha a šířka pruhů na těle (0–1) pro nakreslení rezistoru
   let geo = res.bands.map((b, i) => ({ x: b.center / bodyLen, w: widths[i] / bodyLen }));
   if (o.reversed) geo = geo.map(g => ({ x: 1 - g.x, w: g.w })).reverse();
