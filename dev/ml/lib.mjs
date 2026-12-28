@@ -50,12 +50,14 @@ export function decodeP(x,P,{geo=.7}={}){const n=x.bands.length;if(n!==4&&n!==5)
     const g=geo*(vote(cc[n-1]-cc[n-2],cc[1]-cc[0])+vote(W-cc[n-1],cc[0])+vote(ww[n-1],ww[0]));
     const top=Q.map(p=>p.map((v,i)=>[v,i]).sort((a,b)=>b[0]-a[0]).slice(0,4));
     const rec=(i,ids,s)=>{if(i===n){const T=n===4?LT4:LT5,tl=T[ids[n-1]];if(tl===undefined||ids[0]==='black')return;const d=A.decode(ids);if(!d||d.errors.length||!d.series||d.ohms<.1||d.ohms>1e8)return;
-        const q=Math.exp(s+tl+g+(d.series==='E24'?0:-1.5));const o=val.get(d.ohms)||{q:0,b:0};o.q+=q;if(q>o.b){o.b=q;o.ids=ids;o.rev=rev;o.s=s}val.set(d.ohms,o);return}
+        const e12=n===5&&ids[0]==='brown'&&ids[4]==='brown'?(A.seriesOf(d.ohms)==='E12'?2.5:0)-(d.ohms>1e7?3:0):0;const q=Math.exp(s+tl+g+e12+(A.seriesOf(d.ohms)==='E96'?-1.5:0));const o=val.get(d.ohms)||{q:0,b:0};o.q+=q;if(q>o.b){o.b=q;o.ids=ids;o.rev=rev;o.s=s}val.set(d.ohms,o);return}
       for(const [p,k] of top[i])if(p>1e-4)rec(i+1,[...ids,IDS[k]],s+Math.log(p))};rec(0,[],0)}
   if(!val.size)return null;const rk=[...val].sort((a,b)=>b[1].q-a[1].q),tot=rk.reduce((s,v)=>s+v[1].q,0);
   return{ohms:rk[0][0],ids:rk[0][1].ids,rev:rk[0][1].rev,conf:rk[0][1].q/tot*Math.exp(rk[0][1].s/n)}}
 export const all=JSON.parse(fs.readFileSync(DATA+'all.json','utf8'));
 // odpory natočené telefonem: hodnota -> pruhy (10001 = 10 kΩ s 5 pruhy; 10 kΩ/5 pruhů a 200 Ω nejsou ověřené měřením)
-const KN={6800:'blue gray black brown brown',22:'red red black gold brown',2000:'red black black brown brown',8200:'gray red black brown brown',56000:'green blue black red brown',10000:'brown black orange gold',10001:'brown black black red brown',200:'red black black black brown',330:'orange orange black black brown',10000000:'brown black blue gold'};
+const KN={6800:'blue gray black brown brown',22:'red red black gold brown',2000:'red black black brown brown',8200:'gray red black brown brown',47000:'yellow violet black red brown',10000:'brown black orange gold',10001:'brown black black red brown',200:'red black black black brown',330:'orange orange black black brown',10000000:'brown black blue gold'};
 export const live=all.filter(x=>x.src==='live').map(x=>{const a=x.bands.map(b=>b.rule);let best=[];for(const[k,s]of Object.entries(KN)){const t=s.split(' ');if(t.length!==a.length)continue;for(const u of [t,[...t].reverse()]){const m=a.filter((v,i)=>v===u[i]).length;best.push([m,k,u])}}best.sort((p,q)=>q[0]-p[0]);const o=best[0];if(!o||o[0]<a.length-1)return null;const alt=best.find(b=>b[1]!==o[1]);if(alt&&alt[0]===o[0])return null;return{...x,phys:o[2],kind:o[1],want:+o[1]===10001?10000:+o[1]}}).filter(Boolean);
+// pásky: směr pruhů (konce v tape.json ho neurčují) podle větší shody s přečtenými barvami
+export const tape=all.filter(x=>x.src==='tape').map(x=>{let phys=null;if(x.bands.length===x.truth.length){const rv=[...x.truth].reverse(),m=t=>x.bands.filter((b,i)=>b.rule===t[i]).length,f=m(x.truth),r=m(rv);if(Math.max(f,r)>=3&&f!==r)phys=f>r?x.truth:rv}return{...x,phys}});
 export const net=all.filter(x=>x.src==='net').map(x=>({...x,phys:x.bands.length===x.truth.length?(x.cos>0?x.truth:[...x.truth].reverse()):null}));

@@ -4,6 +4,7 @@ Malá neuronová síť (26 vstupů, vrstvy 32 a 24, 12 barev) určuje barvu pruh
 
 ```sh
 node test/run.mjs      # jednou, převede testovací fotky
+node test/tape.mjs     # totéž pro pásky
 dev/ml/run.sh          # celý pokus
 dev/ml/run.sh both     # jen varianta skutečná + umělá data
 ```
@@ -24,8 +25,21 @@ Opakovaný běh s více snímky z telefonu (260): pravidla 327 / 87 a 228 / 15, 
 - Snímky z telefonu jsou jen z 8 odporů, pravidla se na ně ladila a popisky jsou odvozené z jejich čtení (aspoň o jeden pruh se smí lišit), což pravidlům nahrává.
 - U 240 z 828 čtení cizích fotek nesedí počet pruhů. To určování barev neopraví.
 
+## Druhý běh (28. 12. 2026) s páskami, správně / špatně
+
+Přibylo 244 rezistorů s natištěnou hodnotou (`test/tape`, 2 natočení). Test je vždy na hodnotách, které při učení nebyly. Pravidla už jsou opravená podle stejných pásek, takže jsou na nich ve výhodě.
+
+| | cizí fotky (828) | telefon (441) | pásky (488) |
+|---|---|---|---|
+| pravidla v aplikaci | 346 / 69 | 394 / 29 | 296 / 12 |
+| samotný model, práh 0,5 | 329 / 40 | 234 / 25 | 186 / 18 |
+| pravidla; když mlčí, model od 0,6 | 384 / 71 | 396 / 29 | 301 / 12 |
+
+- Samotný model je na modrých rezistorech horší než pravidla. Jako doplněk pomáhá hlavně na cizích fotkách; práh je vybraný na stejných datech.
+- Snímky 56 kΩ z prvního běhu byly ve skutečnosti 47 kΩ (špatně odhadnutý popisek), čísla z prvního běhu jsou tím zkreslená.
+
 ## Co dál
 
-1. Natočit s `?debug=1` 20–30 odporů se známou hodnotou (hlavně oranžová, žlutá, zelená, fialová, bílá) a doplnit je do `KN` v `lib.mjs`.
+1. Natočit s `?debug=1` popsané pásky (živé snímky, ne fotky) a doplnit je do `KN` v `lib.mjs`.
 2. Zlepšit hledání pruhů v obraze.
 3. Přeučit a nasadit, jen když bude lepší i na nových odporech.

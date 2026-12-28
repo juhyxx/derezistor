@@ -19,6 +19,7 @@ export const COLORS = [
 export const COLOR = Object.fromEntries(COLORS.map(c => [c.id, c]));
 
 const E24 = [10, 11, 12, 13, 15, 16, 18, 20, 22, 24, 27, 30, 33, 36, 39, 43, 47, 51, 56, 62, 68, 75, 82, 91];
+const E12 = [10, 12, 15, 18, 22, 27, 33, 39, 47, 56, 68, 82];
 const E96 = [100, 102, 105, 107, 110, 113, 115, 118, 121, 124, 127, 130, 133, 137, 140, 143, 147, 150, 154, 158,
   162, 165, 169, 174, 178, 182, 187, 191, 196, 200, 205, 210, 215, 221, 226, 232, 237, 243, 249, 255, 261, 267, 274,
   280, 287, 294, 301, 309, 316, 324, 332, 340, 348, 357, 365, 374, 383, 392, 402, 412, 422, 432, 442, 453, 464, 475,
@@ -179,12 +180,25 @@ function bodyGain(body) {
 const STRIPS = [0.5, 0.35, 0.65, 0.2, 0.8].map(c => [c - 0.12, c + 0.12]);
 
 export function analyze(img, sigma = 0, strips = STRIPS) {
-  let best = null;
-  for (const [a, b] of strips) {
-    const r = analyzeStrip(img, a, b, sigma);
-    if (!best || r.score > best.score) best = r;
+  return bestStrip(strips.map(([a, b]) => analyzeStrip(img, a, b, sigma)));
+}
+const bestStrip = list => list.reduce((m, r) => (r.score > m.score ? r : m));
+
+// Odlesk svítilny bývá jen v části pásů a pruhy pod ním vyjdou bílé. Pásy proto hlasují:
+// platí hodnota, na které se jich shodne nejvíc, při rovnosti ta z nejlepšího pásu.
+// Když nejlepší pás čtení nedá, musí se shodnout aspoň dva jiné.
+function voteStrips(list, base) {
+  const votes = new Map();
+  for (const res of list) {
+    const result = interpret(res);
+    if (!result) continue;
+    const v = votes.get(result.key) || { n: 0, res, result };
+    v.n++;
+    if (res === base) { v.n += 0.5; v.res = res; v.result = result; }
+    votes.set(result.key, v);
   }
-  return best;
+  const [a, b] = [...votes.values()].sort((p, q) => q.n - p.n);
+  return a && (a.res === base || (a.n >= 2 && !(b && b.n === a.n))) ? a : null;
 }
 
 // Neostrý snímek: rozmazání slije úzké pruhy s tělem (na modrém těle je pak červená
@@ -194,9 +208,10 @@ export function analyze(img, sigma = 0, strips = STRIPS) {
 // aspoň třikrát a víckrát než kterékoli jiné.
 export const SIGMAS = [2, 3, 4, 5, 6, 7];
 export function analyzeDeblur(img, deblur = true, sigmas = SIGMAS) {
-  const base = analyze(img);
-  const r0 = interpret(base);
-  if (r0 || !base.bodyHi || !deblur) return { res: base, result: r0, base };
+  const list = STRIPS.map(([a, b]) => analyzeStrip(img, a, b)), base = bestStrip(list);
+  const v0 = voteStrips(list, base);
+  if (v0) return { res: v0.res, result: v0.result, base };
+  if (!base.bodyHi || !deblur) return { res: base, result: null, base };
   const votes = new Map();
   for (const [a, b] of STRIPS) {
     const raw = extractProfile(img, a, b);
@@ -519,6 +534,7 @@ function analyzeStrip(img, stripFrom, stripTo, sigma = 0, raw = null) {
     unmixBands(bands, bodyRgb);
     refineBands(bands, bodyKind(bodyRgb) === 'metal film');
     refineByPlace(bands, bodyKind(bodyRgb) === 'metal film');
+    if (bands.length === 5 && isBluish(bodyRgb)) refineBlueBody(bands);
   }
 
   const plausible = bands.length >= 3 && bands.length <= 6;
@@ -676,13 +692,6 @@ function refineByPlace(bands, blueBody) {
   // Šedá pod teplým světlem svítilny vyjde zlatá nebo hnědá. Vedle krajní modré, zelené
   // nebo fialové (ta je první číslicí, ne tolerancí) ale zlatý násobitel být nemůže.
   if (n === 5) {
-    // Světle zelená vyjde žlutá a modrá vedle ní fialová (56 kΩ se četlo jako 47 kΩ);
-    // skutečná žlutá má červené víc než zelené
-    if (blueBody) for (const [end, i] of [[0, 1], [last, last - 1]]) {
-      const e = bands[end], b = bands[i];
-      if (e.id === 'yellow' && e.rgb[1] > 1.1 * e.rgb[0]) e.id = 'green';
-      if (e.id === 'green' && b.id === 'violet' && b.rgb[2] > 1.2 * b.rgb[0]) b.id = 'blue';
-    }
     for (const [end, i] of [[0, 1], [last, last - 1]]) {
       const b = bands[i], { L, C } = lab(b);
       if (['blue', 'green', 'violet'].includes(bands[end].id) && ['gold', 'brown'].includes(b.id) && L > 32 && C < 26) b.id = 'gray';
@@ -707,6 +716,36 @@ function refineByPlace(bands, blueBody) {
   if (gold !== undefined) {
     const first = bands[last - gold];
     if (first.id === 'orange' && bands[gold ? 2 : 1].id === 'blue' && first.rgb[0] < 200 && first.rgb[0] < 1.35 * bands[gold].rgb[0]) first.id = 'brown';
+  }
+}
+
+// Barvy pěti pruhů na modrém těle, změřené na rezistorech s popsanou hodnotou (test/tape).
+// Lak pruhů je tmavší a posunutý proti učebnicovým barvám: žlutá je žlutozelená, fialová
+// skoro modrá, oranžová tmavá jako hnědá a bílá do modra.
+function refineBlueBody(bands) {
+  bands.forEach((b, i) => {
+    const [r, g, bl] = b.rgb, L = rgbToLab(b.rgb)[0], inner = i > 0 && i < 4;
+    // žlutá má červené přes polovinu zelené (nebo je aspoň hodně světlá), zelená do 0,42
+    if (['yellow', 'green'].includes(b.id)) b.id = r > 0.5 * g || (g > 140 && r > 0.36 * g && bl < 0.75 * g) ? 'yellow' : 'green';
+    // modrá má zelené zřetelně víc než červené, fialová skoro stejně nebo míň
+    else if (['blue', 'violet'].includes(b.id) && bl > 1.3 * Math.max(r, g)) b.id = g - r > 0.21 * bl ? 'blue' : 'violet';
+    else if (['red', 'brown', 'gray', 'gold'].includes(b.id) && r >= 105 && g >= 0.4 * r && g <= 0.7 * r && g - bl >= 8) b.id = 'orange';
+    // vybledlá oranžová (neostrý nebo lesklý okraj); hnědá takhle světlá nebývá
+    else if ((['red', 'brown'].includes(b.id) || (b.id === 'gray' && !inner)) && r >= 98 && g >= 0.62 * r && g <= 0.78 * r && g - bl >= -2) b.id = 'orange';
+    else if (b.id === 'silver' && inner && L >= 80) b.id = 'white';
+    // tmavá, ale sytá a do purpurova: červená (2,2 kΩ); sytá hnědá má modré nejmíň
+    else if (b.id === 'brown' && r - g >= 60 && bl - g >= 8) b.id = 'red';
+  });
+  // Krajní pruh nemůže být černý (první číslice není nula, černá tolerance není): je to
+  // tmavá hnědá (27 kΩ).
+  const ends = [bands[0], bands[4]].filter(b => b.id === 'black');
+  if (ends.length === 1) ends[0].id = 'brown';
+  // Červený násobitel vedle hnědé tolerance vyjde taky hnědý (39 kΩ, 68 kΩ). Proti ní je
+  // ale sytější a jde do purpurova (modré víc než zelené), hnědá ne.
+  for (const [t, m] of [[bands[0], bands[1]], [bands[4], bands[3]]]) {
+    const [r, g, bl] = m.rgb;
+    if (t.id === 'brown' && m.id === 'brown' && r - g > 1.3 * (t.rgb[0] - t.rgb[1]) &&
+        ((r >= 60 && bl - g >= 5) || (r >= 50 && bl - g >= 12))) m.id = 'red';
   }
 }
 
@@ -817,6 +856,12 @@ export function decode(ids) {
   return { ohms, tol, tc, mant, series, errors };
 }
 
+// Nejužší běžná řada, do které hodnota patří (E12 je část E24): jen pro zobrazení.
+export function seriesOf(ohms) {
+  const m3 = Math.round(ohms / 10 ** (Math.floor(Math.log10(ohms) + 1e-9) - 2)), m2 = m3 / 10;
+  return E12.includes(m2) ? 'E12' : E24.includes(m2) ? 'E24' : E96.includes(m3) ? 'E96' : null;
+}
+
 function orientationScore(ids, centers, width, widths) {
   const n = ids.length;
   const roles = layout(n);
@@ -857,6 +902,13 @@ function orientationScore(ids, centers, width, widths) {
   }
   const d = decode(ids);
   if (d && d.series) s += 2;
+  // Hnědá na obou koncích: oba směry dají platnou hodnotu a geometrie konců se mezi
+  // výrobci liší. Hodnoty z řady E12 jsou mnohem běžnější (1 kΩ, ne 110 Ω; 1,2 kΩ, ne
+  // 11 kΩ) a nad 10 MΩ se rezistory skoro nevyskytují (15 kΩ, ne 12 MΩ).
+  if (d && n === 5 && ids[0] === 'brown' && ids[4] === 'brown') {
+    if (E12.includes(d.mant / 10)) s += 6;
+    if (d.ohms > 10e6) s -= 4;
+  }
   // nemožná hodnota (interpret() by ji zahodil) = čte se z opačného konce
   if (d && (d.ohms < 0.1 || d.ohms > 100e6)) s -= 10;
   return s;
@@ -869,6 +921,8 @@ function fixRoles(ids) {
   // a zlatá u 5 pruhů je na místě číslice oranžová
   return ids.map((id, i) => (roles[i] === 'd' && id === 'silver' ? 'gray'
     : ids.length === 5 && roles[i] === 'd' && id === 'gold' ? 'orange'
+    // fialový násobitel by u 5 pruhů dal přes 1 GΩ: je to rozmazaná červená na modrém těle
+    : ids.length === 5 && roles[i] === 'm' && id === 'violet' ? 'red'
     : id));
 }
 
@@ -975,9 +1029,13 @@ export function interpret(res) {
     }
     if (best) o = best.o;
   }
+  // šedá tolerance (0,05 %) se skoro nevyrábí, je to vybledlá hnědá
+  if (n === 5 && o.ids[4] === 'gray') o = { ...o, ids: [...o.ids.slice(0, 4), 'brown'] };
   const d = decode(o.ids);
   // běžné rezistory: 0,1 Ω až 100 MΩ; mimo to je skoro jistě chybné čtení
   if (!d || d.errors.length || d.ohms < 0.1 || d.ohms > 100e6) return null;
+  // Běžné řady končí na 10 MΩ, ojediněle na 22 MΩ: 30 MΩ byla vždy přesvícená 10 MΩ
+  if (d.ohms > 24e6) return null;
   // skutečné rezistory mají hodnotu z řady E24 / E96; jiná je skoro jistě chyba čtení
   if (!d.series) return null;
   // Doostření dělá mezi pruhy světlé zákmity, které se čtou jako stříbrná/zlatá

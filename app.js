@@ -1,4 +1,4 @@
-import { locateAt, readBody, LOC_ANGLES, formatOhms, formatTol, layout, COLOR, edgeWidth } from './analyzer.js';
+import { locateAt, readBody, LOC_ANGLES, formatOhms, formatTol, seriesOf, layout, COLOR, edgeWidth } from './analyzer.js';
 
 const $ = id => document.getElementById(id);
 const video = $('video'), guide = $('guide');
@@ -337,7 +337,7 @@ function show(r) {
   shownKey = r.key;
   hintEl.classList.add('off');
   valueEl.textContent = formatOhms(r.d.ohms);
-  tolEl.textContent = formatTol(r.d.tol) + (r.d.tc ? ` · ${r.d.tc} ppm/K` : '') + (r.kind ? ` · ${r.kind}` : '');
+  tolEl.textContent = [formatTol(r.d.tol), seriesOf(r.d.ohms), r.d.tc && `${r.d.tc} ppm/K`, r.kind].filter(Boolean).join(' · ');
   const roles = layout(r.ids.length);
   colorsEl.innerHTML = '<div class="labels">' + r.ids.map((id, i) => {
     const c = COLOR[id];
