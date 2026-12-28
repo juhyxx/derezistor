@@ -1,7 +1,8 @@
 import { locateAt, readBody, LOC_ANGLES, formatOhms, formatTol, seriesOf, layout, COLOR, edgeWidth } from './analyzer.js';
 
 const $ = id => document.getElementById(id);
-const video = $('video'), guide = $('guide');
+let video = $('video');
+const guide = $('guide');
 const valueEl = $('value'), tolEl = $('tol'), colorsEl = $('colors'), hintEl = $('hint');
 
 const work = document.createElement('canvas');
@@ -72,8 +73,7 @@ async function openStream(id) {
     audio: false,
     video: id ? { deviceId: { exact: id }, ...size } : { facingMode: { ideal: 'environment' }, ...size },
   });
-  video.srcObject = stream;
-  await video.play();
+  await showStream(stream);
   track = stream.getVideoTracks()[0];
   caps = track.getCapabilities?.() || {};
   $('torch').hidden = !caps.torch;
@@ -83,6 +83,23 @@ async function openStream(id) {
   focus();
   // svítilna se zapne sama (pruhy jsou pak mnohem lépe vidět), pokud ji uživatel nevypnul
   if (caps.torch && localStorage.getItem('torch') !== 'off') setTorch(true);
+}
+
+// Safari 27 (iOS 27) vykreslí druhý stream ve stejném <video> zmenšený na 56 % (WebKit 330932)
+// a obraz pak nesedí s rámečkem. Každý další stream proto dostane nový prvek <video>.
+async function showStream(stream) {
+  const old = video;
+  if (old.srcObject) {
+    const v = old.cloneNode();
+    v.muted = true;
+    old.after(v);
+    video = v;
+  }
+  video.srcObject = stream;
+  try { await video.play(); }
+  finally {
+    if (video !== old) { old.srcObject = null; old.remove(); }
+  }
 }
 
 // ruční ostření (jen kde to prohlížeč umí, typicky Chrome na Androidu)

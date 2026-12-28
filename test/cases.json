@@ -207,5 +207,6 @@
   {"id":206,"file":"resistors-500x500_3f3b8587-6002-48de-ac72-0e9cea104522.jpg.avif","ohms":820,"bands":["gray","red","brown","gold"],"ends":[[0.83,0.47],[0.828,0.61]],"body":"beige","crowded":true,"confidence":"high","sure_direction":true},
   {"id":207,"file":"resistors-500x500_3f3b8587-6002-48de-ac72-0e9cea104522.jpg.avif","ohms":1200,"bands":["brown","red","red","gold"],"ends":[[0.925,0.465],[0.922,0.6]],"body":"beige","crowded":true,"confidence":"high","sure_direction":true},
   {"id":208,"file":"iphone_6k8_tmavy.png","ohms":6800,"bands":["blue","gray","black","brown","brown"],"ends":[[0.282,0.565],[0.683,0.601]],"body":"blue","crowded":false,"confidence":"high","sure_direction":true},
-  {"id":209,"file":"iphone_22R_tmavy.png","ohms":22,"bands":["red","red","black","gold","brown"],"ends":[[0.468,0.406],[0.799,0.321]],"body":"blue","crowded":false,"confidence":"high","sure_direction":true}
+  {"id":209,"file":"iphone_22R_tmavy.png","ohms":22,"bands":["red","red","black","gold","brown"],"ends":[[0.468,0.406],[0.799,0.321]],"body":"blue","crowded":false,"confidence":"high","sure_direction":true},
+  {"id":210,"file":"iphone_6k8_modry.png","ohms":6800,"bands":["blue","gray","black","brown","brown"],"ends":[[0.609,0.715],[0.335,0.694]],"body":"blue","crowded":false,"confidence":"high","sure_direction":true}
 ]

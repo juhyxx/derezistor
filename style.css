@@ -10,7 +10,7 @@ html, body {
 }
 #overlay {
   position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
-  gap: 2vh; padding: calc(8px + env(safe-area-inset-top)) 8px calc(84px + env(safe-area-inset-bottom));
+  gap: 2vh; padding: calc(8px + env(safe-area-inset-top)) 8px calc(124px + env(safe-area-inset-bottom));
   pointer-events: none;
 }
 #readout, #colors, #hint { position: relative; z-index: 1; flex: none; }

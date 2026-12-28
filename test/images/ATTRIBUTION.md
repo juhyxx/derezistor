@@ -87,4 +87,4 @@ Fotky jsou z Wikimedia Commons a Flickru (přes Openverse), zmenšené na nejvý
 - `dd6a1977-08a9-4032-825e-363008a06d64.jpg`: „Resistors with stripes“, autor byzantiumbooks, licence by 2.0, zdroj https://www.flickr.com/photos/10688882@N00/41762843122
 - `f8becba0-534e-4fff-af39-a6cfd3cbfae9.jpg`: „Resistors“, autor dreamfire, licence by-nc-sa 2.0, zdroj https://www.flickr.com/photos/79037335@N00/410296278
 - `resistors-500x500_3f3b8587-6002-48de-ac72-0e9cea104522.jpg.avif`: přidal autor projektu, zdroj neuveden
-- `iphone_6k8_tmavy.png`, `iphone_22R_tmavy.png`: výřezy ze screenshotů aplikace na iPhonu, autor projektu
+- `iphone_6k8_tmavy.png`, `iphone_6k8_modry.png`, `iphone_22R_tmavy.png`: výřezy ze screenshotů aplikace na iPhonu, autor projektu

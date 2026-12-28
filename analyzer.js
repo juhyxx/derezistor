@@ -201,6 +201,102 @@ function voteStrips(list, base) {
   return a && (a.res === base || (a.n >= 2 && !(b && b.n === a.n))) ? a : null;
 }
 
+// Studené světlo: iPhone se svítilnou občas nechá celý obraz domodra. Pozná se podle
+// papíru, na kterém rezistor leží (horní a dolní okraj výřezu): bílý papír je pak světle
+// modrý. Barvy se srovnají tak, aby byl papír zase neutrální. Hodně sytá modrá je spíš
+// modrý podklad než nádech, ta se nesrovnává.
+function paperCast({ width: w, height: h, data }) {
+  const c = [[], [], []];
+  for (let y = 0; y < h; y += 2) {
+    if (y >= h * 0.1 && y < h * 0.9) continue;
+    for (let x = 0; x < w; x += 3) for (let k = 0; k < 3; k++) c[k].push(data[(y * w + x) * 4 + k]);
+  }
+  const [r, g, b] = c.map(a => a.sort((p, q) => p - q)[a.length >> 1]);
+  return g >= 90 && g >= r && b >= g && b >= 1.3 * r && b <= 2.3 * r ? [r, g, b] : null;
+}
+function balance(img, paper) {
+  const [r, g, b] = paper.map(srgbToLinear), data = new Uint8ClampedArray(img.data);
+  [g / r, 1, g / b].forEach((gain, k) => {
+    const lut = Uint8ClampedArray.from({ length: 256 }, (_, i) => 255 * linearToSrgb(Math.min(1, srgbToLinear(i) * gain)));
+    for (let i = k; i < data.length; i += 4) data[i] = lut[data[i]];
+  });
+  return { width: img.width, height: img.height, data, balanced: true };
+}
+// Na srovnaném obraze zůstává přes pruhy modrozelený závoj (odraz od lesklého laku), který
+// z hnědé dělá černou nebo šedou. Je vidět na nejtmavším pruhu, pokud není sám teplý
+// (hnědý), a odečte se ode všech.
+function unveil(bands) {
+  if (bands.length < 4) return;
+  const cool = bands.filter(b => b.rgb[0] - b.rgb[1] < 15);
+  if (!cool.length) return;
+  const dark = cool.reduce((m, b) => (lum(b.rgb) < lum(m.rgb) ? b : m)).rgb;
+  if (lum(dark) > 75) return;
+  const veil = dark.map(v => 0.9 * srgbToLinear(v));
+  for (const b of bands) {
+    b.raw = b.rgb;
+    b.rgb = b.rgb.map((v, k) => 255 * linearToSrgb(Math.max(0, srgbToLinear(v) - veil[k])));
+    Object.assign(b, classify(b.rgb));
+  }
+}
+// Zbylé záměny na srovnaném obraze (změřeno na snímcích z iPhonu 2026-12-28)
+function refineBalanced(bands, body) {
+  if (!bands.length) return;
+  const beige = body[0] > body[2], dark = bands.reduce((m, b) => (lum(b.rgb) < lum(m.rgb) ? b : m));
+  for (const b of bands) {
+    const [r, g, bl] = b.rgb, L = lum(b.rgb);
+    if (beige) {
+      // černá pod odleskem je do zelena, šedá by byla neutrální (10 kΩ, ne 18 kΩ)
+      if (b === dark && b.id === 'gray' && g - r >= 15 && L < 130) b.id = 'black';
+      continue;
+    }
+    // tmavý teplý pruh je hnědý, šedá jde do modra (6,8 kΩ, ne 680 Ω)
+    if (b !== dark && ['gray', 'black'].includes(b.id) && L < 75 && r - g >= 5 && r - bl >= 8) b.id = 'brown';
+    if (L < 13 && r < 25 && bl < 80) b.id = 'black';
+  }
+}
+
+// Záloha, když papír kolem není vidět. Studený obraz (modrý nádech): šedá a modrá vyjdou fialové
+// a hnědá skoro černá, takže běžné čtení nic nedá. Nádech prozradí modré tělo, které má
+// modré proti zelené mnohem víc než obvykle: modrá složka se ubere podle něj a čte se
+// znovu. Platí jen 5 pruhů s hnědou tolerancí, na kterých se shodnou aspoň dva pásy.
+const COLD = 1.6, BODY_BG = 1.28;           // poměr modré a zelené: mez nádechu, běžné tělo
+function readCold(img, base) {
+  const [r, g, b] = base.rawBody || [0, 0, 0];
+  if (!g || r > g || b < COLD * g) return null;
+  const f = BODY_BG * g / b;
+  const list = STRIPS.map(([y0, y1]) => {
+    const res = analyzeStrip(img, y0, y1, 0, extractProfile(img, y0, y1).map(p => [p[0], p[1], p[2] * f]));
+    if (!refineCold(res.bands)) res.ok = false;
+    return res;
+  });
+  const v = voteStrips(list, bestStrip(list));
+  return v && v.n >= 2 && v.result.ids[4] === 'brown' ? v : null;
+}
+// Tmavé pruhy ve studeném obraze se poznají jen vzájemným porovnáním: hnědá má proti
+// opravdu černé na stejném rezistoru červené zřetelně víc než zelené, červený násobitel má
+// ten rozdíl asi dvojnásobný proti hnědé toleranci vedle něj, hnědý stejný (6,8 a 68 kΩ).
+// Vrací false, když je to nerozhodné: radši nic než desetkrát jiná hodnota.
+function refineCold(bands) {
+  if (bands.length !== 5) return false;
+  const warmth = b => b.rgb[0] - b.rgb[1];
+  if (bands.some(b => b.id === 'black' && warmth(b) < 6)) {
+    for (const b of bands) {
+      if (b.id !== 'black' || warmth(b) < 6) continue;
+      if (warmth(b) < 12) return false;
+      b.id = 'brown';
+    }
+  }
+  const warm = b => b.id === 'red' || b.id === 'brown';
+  for (const [t, m] of [[bands[0], bands[1]], [bands[4], bands[3]]]) {
+    if (!warm(t) || !warm(m) || Math.max(t.rgb[0], m.rgb[0]) >= 110) continue;
+    const k = warmth(m) / Math.max(1, warmth(t));
+    if (k > 1.2 && k < 1.8) return false;
+    t.id = 'brown';
+    m.id = k <= 1.2 ? 'brown' : 'red';
+  }
+  return true;
+}
+
 // Neostrý snímek: rozmazání slije úzké pruhy s tělem (na modrém těle je pak červená
 // fialová, černá modrá, hnědá šedá). Když ostrý snímek nedá čtení, profil se doostří
 // pro několik odhadů rozmazání (sigma v px výřezu) ve všech pásech. Doostření ale umí
@@ -208,6 +304,8 @@ function voteStrips(list, base) {
 // aspoň třikrát a víckrát než kterékoli jiné.
 export const SIGMAS = [2, 3, 4, 5, 6, 7];
 export function analyzeDeblur(img, deblur = true, sigmas = SIGMAS) {
+  const paper = paperCast(img);
+  if (paper) img = balance(img, paper);
   const list = STRIPS.map(([a, b]) => analyzeStrip(img, a, b)), base = bestStrip(list);
   const v0 = voteStrips(list, base);
   if (v0) return { res: v0.res, result: v0.result, base };
@@ -228,6 +326,8 @@ export function analyzeDeblur(img, deblur = true, sigmas = SIGMAS) {
   // aspoň 3 shodná čtení (na fotkách z internetu 2 dávala moc špatných hodnot)
   if (best && best.n >= 3 && !(ranked[1] && ranked[1].n === best.n))
     return { res: best.res, result: best.result, base, votes: ranked.map(v => v.n) };
+  const cold = img.balanced ? null : readCold(img, base);
+  if (cold) return { res: cold.res, result: cold.result, base };
   return { res: base, result: null, base };
 }
 
@@ -529,6 +629,7 @@ function analyzeStrip(img, stripFrom, stripTo, sigma = 0, raw = null) {
     const extra = [0, 5, 1, 2, 3, 4].find(k => glare(bands[k]) || ((k === 0 || k === 5) && shade(bands[k])));
     if (extra !== undefined) bands = bands.filter((_, k) => k !== extra);
   }
+  if (img.balanced) unveil(bands);
   if (dehazeBands(bands, bodyRgb)) refineHazy(bands);
   else {
     unmixBands(bands, bodyRgb);
@@ -536,6 +637,7 @@ function analyzeStrip(img, stripFrom, stripTo, sigma = 0, raw = null) {
     refineByPlace(bands, bodyKind(bodyRgb) === 'metal film');
     if (bands.length === 5 && isBluish(bodyRgb)) refineBlueBody(bands);
   }
+  if (img.balanced) refineBalanced(bands, bodyRgb);
 
   const plausible = bands.length >= 3 && bands.length <= 6;
   return {
